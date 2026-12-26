@@ -72,3 +72,109 @@ fn radix_orders_signed_integers_and_keeps_first_ties() {
     o.unique = true
     assert(sorted(data, o) == expected)
 }
+
+fn expect_batches(data: Bytes, o: Options, expected: Bytes) {
+    assert(sorted(data, o) == expected)
+    let mut stream = batches(clone(data), o)
+    let mut out: Bytes = []
+    let mut buf: Bytes = []
+    while read_batch(mut stream, mut buf) {
+        list.append(mut out, buf)
+    }
+    assert(out == expected)
+}
+
+@test
+fn packed_lines_preserve_binary_prefixes_and_lengths() {
+    let mut data: Bytes = []
+    let mut lines: List[Bytes] = []
+    for i in 0u64 .. 1024 {
+        let mut line: Bytes = []
+        for j in 0u64 .. i % 8 {
+            let b: u8 = int.truncate((i * 193 + j * 7) % 256)
+            list.push(
+                mut line,
+                if b == 10 || j % 3 == 0 {
+                    0
+                } else {
+                    b
+                },
+            )
+        }
+        list.append(mut data, line)
+        list.push(mut data, 10)
+        list.push(mut lines, take line)
+    }
+    list.sort_bytes(mut lines)
+    let mut expected: Bytes = []
+    for line in lines {
+        list.append(mut expected, line)
+        list.push(mut expected, 10)
+    }
+    expect_batches(data, defaults(), expected)
+    list.clear(mut expected)
+    for i in 0u64 .. list.len(lines) {
+        let k = list.len(lines) - 1 - i
+        if k == 0 || lines[k] != lines[k - 1] {
+            list.append(mut expected, lines[k])
+            list.push(mut expected, 10)
+        }
+    }
+    let mut o = defaults()
+    o.unique = true
+    o.reverse = true
+    expect_batches(data, o, expected)
+}
+
+@test
+fn packed_signed_integers_and_noncanonical_ties() {
+    let mut data: Bytes = []
+    let mut expected: Bytes = []
+    for i in 0i64 .. 1024 {
+        let x = i * 193 % 512 - 256
+        if i != 0 {
+            list.push(mut data, 10)
+        }
+        list.append(mut data, string.as_bytes("\(x)"))
+    }
+    for i in 0i64 .. 512 {
+        list.append(mut expected, string.as_bytes("\(i - 256)\n"))
+    }
+    let mut o = defaults()
+    o.numeric = true
+    o.unique = true
+    expect_batches(data, o, expected)
+    list.append(mut data, b"\n-0\n00\n2.000\n000002")
+    expect_batches(data, o, expected)
+}
+
+@test
+fn long_prefix_ties_and_output_boundaries() {
+    let mut data: Bytes = []
+    let mut lines: List[Bytes] = []
+    for i in 0u64 .. 8192 {
+        let v = i * 193 % 4096
+        let mut line: Bytes = []
+        list.append(
+            mut line,
+            string.as_bytes("common-prefix-\(v % 8)-equal-region-\(v % 13)-another-shared-region-"),
+        )
+        list.fill(mut line, v % 41, 0)
+        list.append(mut line, string.as_bytes("\(v)"))
+        list.append(mut data, line)
+        list.push(mut data, 10)
+        if i < 4096 {
+            list.push(mut lines, take line)
+        }
+    }
+    list.sort_bytes(mut lines)
+    let mut expected: Bytes = []
+    for i in 0u64 .. list.len(lines) {
+        list.append(mut expected, lines[list.len(lines) - i - 1])
+        list.push(mut expected, 10)
+    }
+    let mut o = defaults()
+    o.reverse = true
+    o.unique = true
+    expect_batches(data, o, expected)
+}

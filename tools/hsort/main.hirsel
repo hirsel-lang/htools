@@ -132,7 +132,15 @@ pub fn main(
         let ok = if path == "-" {
             result.is_ok(std.io.read_all(input, mut data))
         } else {
-            result.is_ok(std.file.read(d, mut data, local_path(path)))
+            let name = local_path(path)
+            if let Ok(stat) = std.dir.stat(d, name) {
+                if let File = stat.kind {
+                    if stat.size > 0 && stat.size <= 268435456 {
+                        let _ = list.try_reserve(mut data, stat.size + 1)
+                    }
+                }
+            }
+            result.is_ok(std.file.read(d, mut data, name))
         }
         if !ok {
             let _ = stderr.write(err, "hsort: cannot read \(path)\n")
@@ -142,6 +150,14 @@ pub fn main(
         if n > 0 && data[n - 1] != 10 {
             list.push(mut data, 10)
         }
+    }
+    if cmd.parallel == 1 && option.is_none(cmd.output) {
+        let mut batches = sort.batches(take data, cmd.options)
+        let mut buf: Bytes = []
+        while sort.read_batch(mut batches, mut buf) {
+            stdout.write_bytes(out, buf) ?=> |_| Exit(status: 2)
+        }
+        return Ok(())
     }
     let rendered = if cmd.parallel == 1 {
         sort.sorted(data, cmd.options)
