@@ -1,3 +1,136 @@
 pub fn version() -> String {
-    "0.1.0"
+    "0.2.0"
+}
+
+pub fn languages() -> List[String] {
+    [
+        "rust",
+        "c",
+        "cpp",
+        "hirsel",
+        "python",
+        "javascript",
+        "typescript",
+        "go",
+        "json",
+        "toml",
+        "yaml",
+        "markdown",
+        "shell",
+        "sql",
+        "text",
+    ]
+}
+
+fn keyword(word: String, language: String) -> bool {
+    if language == "json" {
+        return word == "true" || word == "false" || word == "null"
+    }
+    word == "fn"
+        || word == "let"
+        || word == "mut"
+        || word == "pub"
+        || word == "struct"
+        || word == "enum"
+        || word == "impl"
+        || word == "return"
+        || word == "if"
+        || word == "else"
+        || word == "for"
+        || word == "while"
+        || word == "import"
+        || word == "from"
+        || word == "class"
+        || word == "def"
+        || word == "func"
+        || word == "package"
+        || word == "SELECT"
+        || word == "FROM"
+        || word == "WHERE"
+}
+
+fn emit_word(mut out: String, word: String, language: String, color: bool) {
+    if color && keyword(word, language) {
+        string.push(mut out, "\x1b[34m\(word)\x1b[0m")
+    } else {
+        string.push(mut out, word)
+    }
+}
+
+pub fn render(text: String, language: String, color: bool) -> String {
+    let mut out = string.with_capacity(string.byte_len(text) + 128)
+    let mut at = 0u64
+    let mut word = string.new()
+    while at < string.byte_len(text) {
+        let Some((c, next)) = string.next_scalar(text, at) else {
+            break
+        }
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' {
+            string.push_char(mut word, c)
+        } else {
+            if string.byte_len(word) > 0 {
+                emit_word(mut out, word, language, color);
+                word = string.new()
+            }
+            if color && c == '/' {
+                let Some((nextc, _)) = string.next_scalar(text, next) else {
+                    string.push_char(mut out, c);
+                    at = next;
+                    continue
+                }
+                if nextc == '/' {
+                    string.push(mut out, "\x1b[90m");
+                    string.push_char(mut out, c)
+                } else {
+                    string.push_char(mut out, c)
+                }
+            } else {
+                string.push_char(mut out, c)
+            }
+        }
+        at = next
+    }
+    if string.byte_len(word) > 0 {
+        emit_word(mut out, word, language, color)
+    }
+    if color && string.contains(out, "\x1b[90m") {
+        string.push(mut out, "\x1b[0m")
+    }
+    out
+}
+
+pub fn plain(text: String) -> String {
+    string.from(text)
+}
+
+pub fn language_for(path: String) -> String {
+    if string.ends_with(path, ".rs") {
+        "rust"
+    } else if string.ends_with(path, ".c") || string.ends_with(path, ".h") {
+        "c"
+    } else if string.ends_with(path, ".cpp") || string.ends_with(path, ".cc") {
+        "cpp"
+    } else if string.ends_with(path, ".py") {
+        "python"
+    } else if string.ends_with(path, ".js") {
+        "javascript"
+    } else if string.ends_with(path, ".ts") {
+        "typescript"
+    } else if string.ends_with(path, ".go") {
+        "go"
+    } else if string.ends_with(path, ".json") {
+        "json"
+    } else if string.ends_with(path, ".toml") {
+        "toml"
+    } else if string.ends_with(path, ".yaml") || string.ends_with(path, ".yml") {
+        "yaml"
+    } else if string.ends_with(path, ".md") {
+        "markdown"
+    } else if string.ends_with(path, ".sh") {
+        "shell"
+    } else if string.ends_with(path, ".sql") {
+        "sql"
+    } else {
+        "text"
+    }
 }

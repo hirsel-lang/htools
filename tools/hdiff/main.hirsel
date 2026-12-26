@@ -1,4 +1,43 @@
-fn main() -> u8 {
-    let _ = diff.version()
-    0
+pub fn main(
+    argv: Args,
+    root: Dir,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+) -> Result[(), Exit] waits {
+    if args.len(argv) < 2 {
+        stderr.write_line(err, "usage: hdiff [options] OLD NEW") ?=> |_| Exit(status: 2);
+        return Error(Exit(status: 2))
+    }
+    let Some(left) = args.get(argv, args.len(argv) - 2) else {
+        return Error(Exit(status: 2))
+    }
+    let Some(right) = args.get(argv, args.len(argv) - 1) else {
+        return Error(Exit(status: 2))
+    }
+    let mut a = string.new()
+    let mut b = string.new()
+    std.file.read_string(root, mut a, left) ?=> |_| Exit(status: 2)
+    std.file.read_string(root, mut b, right) ?=> |_| Exit(status: 2)
+    if a == b {
+        return Ok(())
+    }
+    let mut context = 3u64
+    let mut i = 0u64
+    while i < args.len(argv) {
+        let Some(arg) = args.get(argv, i) else {
+            break
+        }
+        if arg == "-U" && i + 1 < args.len(argv) {
+            let Some(n) = args.get(argv, i + 1) else {
+                break
+            }
+            let parsed = std.hex.parse_u64(n) ?=> |_| Exit(status: 2)
+            context = parsed
+            i += 1
+        }
+        i += 1
+    }
+    stdout.write(out, diff.unified(a, b, left, right, context)) ?=> |_| Exit(status: 2)
+    Error(Exit(status: 1))
 }

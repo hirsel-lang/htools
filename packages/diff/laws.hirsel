@@ -1,4 +1,17 @@
 @test
 fn version_present() {
-    assert(version() == "0.1.0")
+    assert(version() == "0.2.0")
+}
+
+@test
+fn unified_roundtrip() {
+    let a = "one\ntwo\nthree\n"
+    let b = "one\nTWO\nthree\nfour\n"
+    let patch = unified(a, b, "old", "new", 3)
+    assert(apply(a, patch) == Ok(b))
+}
+
+@test
+fn unchanged_is_empty() {
+    assert(unified("same\n", "same\n", "a", "b", 3) == "")
 }

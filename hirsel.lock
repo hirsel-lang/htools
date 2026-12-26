@@ -115,7 +115,7 @@ pkg_v1.Lock(
         )),
         ("local/hbat@0", LockRow(
             kind: Member(
-                version: "0.1.0",
+                version: "0.2.0",
                 dir: "tools/hbat",
             ),
             edges: ["hirsel.ai/highlight@0", "std@1"],
@@ -129,7 +129,7 @@ pkg_v1.Lock(
         )),
         ("local/hdiff@0", LockRow(
             kind: Member(
-                version: "0.1.0",
+                version: "0.2.0",
                 dir: "tools/hdiff",
             ),
             edges: ["hirsel.ai/diff@0", "std@1"],
@@ -150,7 +150,7 @@ pkg_v1.Lock(
         )),
         ("local/hfzf@0", LockRow(
             kind: Member(
-                version: "0.1.0",
+                version: "0.2.0",
                 dir: "tools/hfzf",
             ),
             edges: ["hirsel.ai/fuzzy@0", "std@1"],

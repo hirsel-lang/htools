@@ -1,4 +1,16 @@
 @test
 fn version_present() {
-    assert(version() == "0.1.0")
+    assert(version() == "0.2.0")
+}
+
+@test
+fn render_plain_is_lossless() {
+    let source = "fn main() {\n  let value = 42\n}\n"
+    assert(render(source, "rust", false) == source)
+}
+
+@test
+fn language_detection() {
+    assert(language_for("main.rs") == "rust")
+    assert(language_for("data.json") == "json")
 }
