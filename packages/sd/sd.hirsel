@@ -257,20 +257,26 @@ pub fn replace(mut m: Matcher, rep: Replacement, s: String, limit: u64) -> Strin
     take out
 }
 
-pub opaque type LiteralStream {
-    needle: Bytes,
+pub opaque scoped type LiteralStream {
+    search: std.list.ByteSearch,
+    width: u64,
     replacement: Bytes,
     pending: Bytes,
     limit: u64,
     count: u64,
 }
 
-pub fn stream(needle: String, replacement: String, limit: u64) -> Result[LiteralStream, String] {
+pub fn stream(
+    needle: String,
+    replacement: String,
+    limit: u64,
+) -> Result[LiteralStream, String] in needle {
     if string.is_empty(needle) {
         return Error("byte streams require a nonempty literal")
     }
     Ok(LiteralStream(
-        needle: clone(string.as_bytes(needle)),
+        search: list.prepare_bytes(string.as_bytes(needle)),
+        width: string.byte_len(needle),
         replacement: clone(string.as_bytes(replacement)),
         pending: list.new(),
         limit,
@@ -282,21 +288,20 @@ pub fn stream(needle: String, replacement: String, limit: u64) -> Result[Literal
 pub fn feed(mut st: LiteralStream, data: Bytes, eof: bool, mut out: Bytes) -> u64 {
     list.append(mut st.pending, data)
     let size = list.len(st.pending)
-    let search = list.prepare_bytes(st.needle)
     let mut at = 0u64
     while st.limit == 0 || st.count < st.limit {
-        let Some(lo) = list.find_prepared(st.pending, at, search) else {
+        let Some(lo) = list.find_prepared(st.pending, at, st.search) else {
             break
         }
         list.append(mut out, list.slice(st.pending, at, lo))
         list.append(mut out, st.replacement)
         st.count += 1
-        at = lo + list.len(st.needle)
+        at = lo + st.width
     }
     let keep = if eof || (st.limit != 0 && st.limit == st.count) {
         0u64
     } else {
-        std.order.min(size - at, list.len(st.needle) - 1)
+        std.order.min(size - at, st.width - 1)
     }
     list.append(mut out, list.slice(st.pending, at, size - keep))
     list.copy_within(mut st.pending, size - keep, 0, keep)

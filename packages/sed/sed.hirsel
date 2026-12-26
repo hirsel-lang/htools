@@ -13,6 +13,7 @@ type Action =
     | Insert(String)
     | Append(String)
     | Change(String)
+    | TranslateAscii(Inline[u8, 128])
     | Translate(Map[char, char])
     | Sub(sd.Matcher, sd.Replacement, u64, u64, bool)
 
@@ -204,10 +205,33 @@ fn unescape(s: String) -> String {
     take text
 }
 
+const ASCII_IDENTITY: Inline[u8, 128] = ascii_identity()
+
+fn ascii_identity() -> Inline[u8, 128] {
+    let mut table: Inline[u8, 128] = [0; 128]
+    for i in 0u64 .. 128 {
+        table[i] = int.truncate(i)
+    }
+    table
+}
+
 fn translate(mut p: Parser, s: String) -> Result[Action, String] {
     let d = read(mut p, s)
     let a = unescape(field(mut p, s, d)?)
     let b = unescape(field(mut p, s, d)?)
+    let from = string.as_bytes(a)
+    let into = string.as_bytes(b)
+    if list.len(from) == list.len(into) {
+        let mut ascii = ASCII_IDENTITY
+        let mut at = 0u64
+        while at < list.len(from) && from[at] < 128 && into[at] < 128 {
+            ascii[from[at]] = into[at]
+            at += 1
+        }
+        if at == list.len(from) {
+            return Ok(TranslateAscii(ascii))
+        }
+    }
     let mut table: Map[char, char] = map.new()
     let mut i = 0u64
     let mut j = 0u64
@@ -419,6 +443,24 @@ pub fn execute(mut p: Program, mut line: String, lf: bool, last: bool, mut out: 
                 }
                 deleted = true
                 break
+            },
+            TranslateAscii(table) => match string.byte_len(line) {
+                0 => {},
+                1 => {
+                    let b = table[string.as_bytes(line)[0]]
+                    string.clear(mut line)
+                    string.push_char(mut line, option.unwrap(char.from_u32(int.widen(b))))
+                },
+                _ => {
+                    let mut raw = string.into_bytes(core.replace(mut line, string.new()))
+                    for at in 0u64 .. list.len(raw) {
+                        let b = raw[at]
+                        if b < 128 {
+                            raw[at] = table[b]
+                        }
+                    }
+                    line = result.unwrap(string.from_utf8(take raw))
+                },
             },
             Translate(table) => {
                 string.clear(mut p.scratch)
