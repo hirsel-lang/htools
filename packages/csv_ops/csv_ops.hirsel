@@ -117,6 +117,36 @@ fn decode(data: Bytes, field: csv.Field, mut scratch: String) -> Result[(), Stri
     Ok(())
 }
 
+fn prepare_json_keys(mut names: List[String]) -> Result[(), String] {
+    let n = list.len(names)
+    let mut seen: Map[String, bool] = map.new()
+    if n <= 8 {
+        for i in 0u64 .. n {
+            if std.list.contains(list.slice(names, 0, i), names[i]) {
+                return Error("duplicate JSON key \(names[i])")
+            }
+        }
+    } else {
+        map.reserve(mut seen, n)
+    }
+    for i in 0u64 .. n {
+        let mut key = string.with_capacity(string.byte_len(names[i]) + 4)
+        if i > 0 {
+            string.push(mut key, ",")
+        }
+        std.json.push_quoted(mut key, names[i])
+        string.push(mut key, ":")
+        let name = replace(mut names[i], take key)
+        if n > 8 {
+            if map.get(seen, name) != None {
+                return Error("duplicate JSON key \(name)")
+            }
+            map.insert(mut seen, take name, true)
+        }
+    }
+    Ok(())
+}
+
 fn prepare(
     mut s: State,
     data: Bytes,
@@ -129,6 +159,12 @@ fn prepare(
         Index => return Ok(()),
         Slice(_, _) => return Ok(()),
         Format(_) => return Ok(()),
+        Json => {
+            if !s.opts.headers {
+                return Ok(())
+            }
+            s.names = list.with_capacity(list.len(fields))
+        },
         _ => {},
     }
     for i in 0u64 .. list.len(fields) {
@@ -172,17 +208,7 @@ fn prepare(
                 list.push(mut s.stats, Summary(count: 0, min: 0.0, max: 0.0, sum: 0.0))
             }
         },
-        Json => {
-            if s.opts.headers {
-                let mut seen: Map[String, bool] = map.new()
-                for name in s.names {
-                    if map.get(seen, name) != None {
-                        return Error("duplicate JSON key \(name)")
-                    }
-                    map.insert(mut seen, clone(name), true)
-                }
-            }
-        },
+        Json => prepare_json_keys(mut s.names)?,
         _ => {},
     }
     Ok(())
@@ -339,12 +365,10 @@ fn write_row(
                 },
             )
             for i in 0u64 .. size {
-                if i > 0 {
-                    string.push(mut out, ",")
-                }
                 if s.opts.headers {
-                    std.json.push_quoted(mut out, s.names[i])
-                    string.push(mut out, ":")
+                    string.push(mut out, s.names[i])
+                } else if i > 0 {
+                    string.push(mut out, ",")
                 }
                 decode(data, fields[i], mut s.scratch)?
                 std.json.push_quoted(mut out, s.scratch)
