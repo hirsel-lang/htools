@@ -1,3 +1,138 @@
-pub fn version() -> String {
-    "0.1.0"
+fn parse(source: String) -> Result[markdown.Tree, String] {
+    let n = string.byte_len(source)
+    let budget = markdown.ParseBudget(source_bytes: n, work_items: 4096 + 64 * n, nesting: 128)
+    Ok(markdown.parse(source, CommonMark, budget) ?=> |_| "Markdown parse limit exceeded")
+}
+
+pub fn render_html(source: String, trusted: bool) -> Result[Bytes, String] {
+    let tree = parse(source)?
+    let mut out: Bytes = list.with_capacity(string.byte_len(source))
+    markdown.render(
+        mut out,
+        tree,
+        if trusted {
+            Trusted
+        } else {
+            Omit
+        },
+    )
+        ?=> |_| "invalid Markdown tree"
+    Ok(take out)
+}
+
+fn part(tree: markdown.Tree, s: markdown.Slice) -> View[String] in tree {
+    string.slice(tree.text, s.start, s.end)
+}
+
+fn line(mut out: String) {
+    if string.byte_len(out) > 0 && !std.string.ends_with(out, "\n") {
+        string.push(mut out, "\n")
+    }
+}
+
+fn styled(parent: term.Style, kind: markdown.Kind) -> term.Style {
+    let mut st = parent
+    match kind {
+        Heading(_, _) => {
+            st.fg = Some(Cyan)
+            st.bold = true
+        },
+        Strong => {
+            st.bold = true
+        },
+        Emphasis => {
+            st.underline = true
+        },
+        BlockQuote => {
+            st.dim = true
+        },
+        Code(_) => {
+            st.fg = Some(Yellow)
+        },
+        CodeBlock(_, _) => {
+            st.fg = Some(Yellow)
+        },
+        Link(_, _) => {
+            st.fg = Some(Blue)
+            st.underline = true
+        },
+        _ => {},
+    }
+    st
+}
+
+fn children(tree: markdown.Tree, node: u64, parent: term.Style, mut out: String) {
+    let mut i = tree.nodes[node].first
+    let mut number = match tree.nodes[node].kind {
+        ListBlock(_, start, _) => start,
+        _ => 0u64,
+    }
+    while i != 0 {
+        let n = tree.nodes[i]
+        let st = styled(parent, n.kind)
+        match n.kind {
+            Heading(_, _) => line(mut out),
+            BlockQuote => {
+                line(mut out)
+                string.push(mut out, "│ ")
+            },
+            Item => {
+                line(mut out)
+                if let ListBlock(true, _, _) = tree.nodes[node].kind {
+                    string.push(mut out, "\(number). ")
+                    number += 1
+                } else {
+                    string.push(mut out, "• ")
+                }
+            },
+            CodeBlock(_, _) => line(mut out),
+            _ => {},
+        }
+        if st != parent {
+            let _ = term.push_sgr(mut out, st)
+        }
+        match n.kind {
+            Text(s) => string.push(mut out, term.sanitize(part(tree, s))),
+            Code(s) => string.push(mut out, term.sanitize(part(tree, s))),
+            CodeBlock(s, _) => string.push(mut out, term.sanitize(part(tree, s))),
+            ThematicBreak => string.push(mut out, "───\n"),
+            SoftBreak => string.push(mut out, " "),
+            HardBreak => string.push(mut out, "\n"),
+            _ => {},
+        }
+        if n.first != 0 {
+            children(tree, i, st, mut out)
+        }
+        if st != parent {
+            string.push(mut out, "\u{1b}[0m")
+            let _ = term.push_sgr(mut out, parent)
+        }
+        match n.kind {
+            Link(dest, _) => {
+                let url = part(tree, dest)
+                if url != "" && option.is_some(html.url(string.from(url))) {
+                    string.push(mut out, " (")
+                    string.push(mut out, term.sanitize(url))
+                    string.push(mut out, ")")
+                }
+            },
+            Paragraph => line(mut out),
+            Heading(_, _) => line(mut out),
+            Item => line(mut out),
+            BlockQuote => line(mut out),
+            _ => {},
+        }
+        i = n.next
+    }
+}
+
+pub fn render_ansi(source: String, width: u64) -> Result[String, String] {
+    if width == 0 {
+        return Error("width must be positive")
+    }
+    let tree = parse(source)?
+    let mut out = string.with_capacity(string.byte_len(source))
+    let plain = term.Style(fg: None, bold: false, dim: false, underline: false)
+    children(tree, 0, plain, mut out)
+    Ok(term.wrap.wrap_text(out, width))
 }

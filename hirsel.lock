@@ -15,12 +15,20 @@ pkg_v1.Lock(
             ),
             edges: ["std@1"],
         )),
+        ("hirsel.ai/csv@1", LockRow(
+            kind: Published(
+                version: "1.0.3",
+                root: "sha256:a2f5051c9efbf149f3b500aae4f0fb9ced8ba8c47cdc01bbb1ce1bc577862b12",
+                source: Git(url: "https://github.com/hirsel-lang/formats", rev: "3788314e7cd2ebcf6b93cfbfd8f2f87396421cf3", dir: Some("packages/csv")),
+            ),
+            edges: ["std@1"],
+        )),
         ("hirsel.ai/csv_ops@0", LockRow(
             kind: Member(
                 version: "0.1.0",
                 dir: "packages/csv_ops",
             ),
-            edges: ["std@1"],
+            edges: ["hirsel.ai/csv@1", "std@1"],
         )),
         ("hirsel.ai/diff@0", LockRow(
             kind: Member(
@@ -50,10 +58,26 @@ pkg_v1.Lock(
             ),
             edges: ["std@1"],
         )),
+        ("hirsel.ai/html@2", LockRow(
+            kind: Published(
+                version: "2.2.3",
+                root: "sha256:6cea280897a6cf202550fc86e24965c5f72fbbbbfa6836ac3fef1bb952c80f1e",
+                source: Git(url: "https://github.com/hirsel-lang/html", rev: "ef82d16db946aa4c4be4b10765b94a1ae9b04199"),
+            ),
+            edges: ["std@1"],
+        )),
         ("hirsel.ai/loc@0", LockRow(
             kind: Member(
                 version: "0.1.0",
                 dir: "packages/loc",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/markdown@1", LockRow(
+            kind: Published(
+                version: "1.0.4",
+                root: "sha256:0098a9566917728a61f8679805135a2e6812852f1a2f74da7696baeed1b18f63",
+                source: Git(url: "https://github.com/hirsel-lang/markdown", rev: "608cb9378592ebc102d2d3673e9d4b025bf2cfdb"),
             ),
             edges: ["std@1"],
         )),
@@ -62,7 +86,7 @@ pkg_v1.Lock(
                 version: "0.1.0",
                 dir: "packages/md_render",
             ),
-            edges: ["std@1"],
+            edges: ["hirsel.ai/html@2", "hirsel.ai/markdown@1", "hirsel.ai/term@1", "std@1"],
         )),
         ("hirsel.ai/procfs@0", LockRow(
             kind: Member(
@@ -92,12 +116,28 @@ pkg_v1.Lock(
             ),
             edges: ["std@1"],
         )),
+        ("hirsel.ai/term@1", LockRow(
+            kind: Published(
+                version: "1.1.0",
+                root: "sha256:ec7d3fccd1ca936f7e6bb3f4723d84e1a8218df5943adc986a9bf1ae19e0d513",
+                source: Git(url: "https://github.com/hirsel-lang/term", rev: "3d6011c09d8b16df681527265cf466ec97f96a19"),
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/toml@1", LockRow(
+            kind: Published(
+                version: "1.0.2",
+                root: "sha256:8c124468668182b1df773961132fa2598c330b525ce8b01cf6f3b3489d300a50",
+                source: Git(url: "https://github.com/hirsel-lang/formats", rev: "3788314e7cd2ebcf6b93cfbfd8f2f87396421cf3", dir: Some("packages/toml")),
+            ),
+            edges: ["std@1"],
+        )),
         ("hirsel.ai/toml_ops@0", LockRow(
             kind: Member(
                 version: "0.1.0",
                 dir: "packages/toml_ops",
             ),
-            edges: ["std@1"],
+            edges: ["hirsel.ai/toml@1", "std@1"],
         )),
         ("hirsel.ai/wc@0", LockRow(
             kind: Member(

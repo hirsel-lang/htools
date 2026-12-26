@@ -2,10 +2,28 @@ pkg_v1.Package(
     name: "hirsel.ai/csv_ops",
     version: "0.1.0",
     min_hirsel: "0.6.0",
-    description: Some("High-throughput CSV/TSV count, filter, select, slice, stats, and index engine over hirsel.ai/csv."),
+    description: Some(
+        "High-throughput CSV/TSV count, filter, select, slice, stats, and index engine over hirsel.ai/csv.",
+    ),
     charge: ChargeV1,
     sources: [("csv_ops.hirsel", "csv_ops")],
-    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    dependencies: [
+        (
+            "csv",
+            Published(
+                package: "hirsel.ai/csv",
+                major: 1,
+                root: "sha256:a2f5051c9efbf149f3b500aae4f0fb9ced8ba8c47cdc01bbb1ce1bc577862b12",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/formats",
+                    rev: "3788314e7cd2ebcf6b93cfbfd8f2f87396421cf3",
+                    dir: Some("packages/csv"),
+                ),
+                authority: [],
+            ),
+        ),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+    ],
     tests: Some(Tests(
         sources: [("laws.hirsel", "csv_ops")],
         root_limit: Some(67108864),

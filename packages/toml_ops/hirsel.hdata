@@ -2,10 +2,28 @@ pkg_v1.Package(
     name: "hirsel.ai/toml_ops",
     version: "0.1.0",
     min_hirsel: "0.6.0",
-    description: Some("Comment-preserving TOML query, edit, check, and formatter over hirsel.ai/toml."),
+    description: Some(
+        "Comment-preserving TOML query, edit, check, and formatter over hirsel.ai/toml.",
+    ),
     charge: ChargeV1,
     sources: [("toml_ops.hirsel", "toml_ops")],
-    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    dependencies: [
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+        (
+            "toml",
+            Published(
+                package: "hirsel.ai/toml",
+                major: 1,
+                root: "sha256:8c124468668182b1df773961132fa2598c330b525ce8b01cf6f3b3489d300a50",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/formats",
+                    rev: "3788314e7cd2ebcf6b93cfbfd8f2f87396421cf3",
+                    dir: Some("packages/toml"),
+                ),
+                authority: [],
+            ),
+        ),
+    ],
     tests: Some(Tests(
         sources: [("laws.hirsel", "toml_ops")],
         root_limit: Some(67108864),

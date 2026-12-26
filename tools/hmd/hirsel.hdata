@@ -9,4 +9,5 @@ pkg_v1.Package(
         ("md_render", Path(package: "hirsel.ai/md_render", major: 0, path: "../../packages/md_render", authority: [])),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
     ],
+    program: Some(Program(grants: Some([Args, Dir("."), Stdin, Stdout, Stderr]))),
 )

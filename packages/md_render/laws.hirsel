@@ -1,4 +1,39 @@
 @test
-fn version_present() {
-    assert(version() == "0.1.0")
+fn semantic_blocks_and_entities() {
+    let source = "# Hello & *you*\n\n> **one** `<x>`\n\n- a\n- b"
+    let expected =
+        "<h1>Hello &amp; <em>you</em></h1>\n<blockquote>\n<p><strong>one</strong> <code>&lt;x&gt;</code></p>\n</blockquote>\n<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n"
+    assert(result.unwrap(render_html(source, false)) == string.as_bytes(expected))
+}
+
+@test
+fn raw_html_policy_and_links() {
+    let source = "<i>safe</i> [go](javascript:bad)"
+    assert(result.unwrap(render_html(source, false)) == b"<p>safe <a href=\"\">go</a></p>\n")
+    assert(
+        result.unwrap(render_html(source, true))
+            == b"<p><i>safe</i> <a href=\"javascript:bad\">go</a></p>\n",
+    )
+}
+
+@test
+fn terminal_styles_and_columns() {
+    let source = "# Title\n\n**one two** 三四\n"
+    for width in 5u64 .. 12 {
+        let output = result.unwrap(render_ansi(source, width))
+        assert(string.find(output, 0, "\u{1b}[") != None)
+        for row in term.wrap.split_lines(output) {
+            assert(term.color_policy.visible_width(row) <= width)
+        }
+        let plain = term.color_policy.strip_ansi(output)
+        assert(std.string.starts_with(plain, "Title\none"))
+        assert(string.find(plain, 0, "三四") != None)
+    }
+}
+
+@test
+fn terminal_sanitizes_text_and_destinations() {
+    let rendered = result.unwrap(render_ansi("[ok](https://a) [bad](javascript:x) \u{1b}[2J", 80))
+    let plain = term.color_policy.strip_ansi(rendered)
+    assert(plain == "ok (https://a) bad ^[[2J\n")
 }
