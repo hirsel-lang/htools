@@ -1,3 +1,105 @@
-pub fn version() -> String {
-    "0.1.0"
+pub type Algorithm: key = Sha256 | Blake3
+
+pub opaque type Hasher = Sha(sha256.Sha256) | Blake(blake3.Hasher)
+
+pub fn start(algorithm: Algorithm) -> Hasher noalloc {
+    match algorithm {
+        Sha256 => Sha(sha256.start()),
+        Blake3 => Blake(blake3.start())
+    }
+}
+
+pub fn add(mut h: Hasher, input: Bytes) noalloc {
+    match h {
+        Sha(mut s) => sha256.add(mut s, input, 0, list.len(input)),
+        Blake(mut b) => blake3.add(mut b, input),
+    }
+}
+
+pub fn finish(h: Hasher) -> Inline[u8, 32] noalloc {
+    match h {
+        Sha(s) => sha256.finish(s),
+        Blake(b) => blake3.finish_inline(b),
+    }
+}
+
+pub fn hash(algorithm: Algorithm, input: Bytes) -> Inline[u8, 32] noalloc {
+    match algorithm {
+        Sha256 => sha256.hash(input),
+        Blake3 => blake3.hash_inline(input)
+    }
+}
+
+pub type Entry {
+    expected: Inline[u8, 32],
+    path: String,
+}
+
+pub fn verify(entry: Entry, actual: Inline[u8, 32]) -> bool noalloc {
+    std.digest.digest_eq(entry.expected, actual)
+}
+
+fn escaped(path: String) -> String {
+    let mut name = string.new()
+    let mut at = 0u64
+    while let Some((c, next)) = string.next_scalar(path, at) {
+        match c {
+            '\\' => string.push(mut name, "\\\\"),
+            '\n' => string.push(mut name, "\\n"),
+            '\r' => string.push(mut name, "\\r"),
+            _ => string.push_char(mut name, c),
+        }
+        at = next
+    }
+    name
+}
+
+pub fn record(digest: Inline[u8, 32], path: String) -> String {
+    let name = escaped(path)
+    if name == path {
+        "\(digest:x)  \(path)\n"
+    } else {
+        "\\\(digest:x)  \(name)\n"
+    }
+}
+
+pub fn parse(line: String) -> Option[Entry] {
+    let raw = string.as_bytes(line)
+    let offset = if string.starts_with(line, "\\") {
+        1u64
+    } else {
+        0u64
+    }
+    let sep = offset + 64
+    if list.len(raw) <= sep + 2 || raw[sep] != 32 || (raw[sep + 1] != 32 && raw[sep + 1] != 42) {
+        return None
+    }
+    let Ok(expected) = std.hex.decode_fixed32(string.slice(line, offset, sep)) else {
+        return None
+    }
+    let name = string.slice(line, sep + 2, list.len(raw))
+    if offset == 0 {
+        return Some(Entry(expected, path: clone(name)))
+    }
+    let mut path = string.new()
+    let mut at = 0u64
+    while let Some((c, next)) = string.next_scalar(name, at) {
+        at = next
+        if c == '\\' {
+            let Some((e, end)) = string.next_scalar(name, at) else {
+                return None
+            }
+            at = end
+            let decoded = match e {
+                'n' => '\n',
+                'r' => '\r',
+                '\\' => '\\',
+                _ => return None
+            }
+            string.push_char(mut path, decoded)
+        } else {
+            string.push_char(mut path, c)
+        }
+    }
+    Some(Entry(expected, path: take path))
 }

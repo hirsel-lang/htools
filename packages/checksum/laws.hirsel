@@ -1,4 +1,67 @@
 @test
-fn version_present() {
-    assert(version() == "0.1.0")
+fn known_answers() {
+    assert(
+        std.digest.to_hex(hash(Sha256, b""))
+            == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    )
+    assert(
+        std.digest.to_hex(hash(Blake3, b""))
+            == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+    )
+    assert(
+        std.digest.to_hex(hash(Blake3, b"abc"))
+            == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85",
+    )
+}
+
+@test
+fn incremental_block_and_tree_boundaries() {
+    let mut data: Bytes = []
+    for i in 0u64 .. 4097 {
+        list.push(mut data, int.truncate(i % 251))
+    }
+    assert(
+        std.digest.to_hex(hash(Blake3, data))
+            == "9b4052b38f1c5fc8b1f9ff7ac7b27cd242487b3d890d15c96a1c25b8aa0fb995",
+    )
+    let algorithms: List[Algorithm] = [Sha256, Blake3]
+    for algorithm in algorithms {
+        let expected = hash(algorithm, data)
+        let sizes: List[u64] = [1, 63, 64, 65, 1023, 1024, 1025, 2048]
+        for size in sizes {
+            let mut s = start(algorithm)
+            let mut at = 0u64
+            while at < list.len(data) {
+                let end = order.min(at + size, list.len(data))
+                add(mut s, list.slice(data, at, end))
+                add(mut s, b"")
+                at = end
+            }
+            assert(std.digest.digest_eq(finish(s), expected))
+        }
+    }
+}
+
+@test
+fn verify_manifest_and_detect_tamper() {
+    let algorithms: List[Algorithm] = [Sha256, Blake3]
+    for algorithm in algorithms {
+        for path in ["normal", "a b", "a\\b\nc"] {
+            let text = record(hash(algorithm, b"payload"), path)
+            let entry = option.unwrap(parse(string.slice(text, 0, string.byte_len(text) - 1)))
+            assert(entry.path == path)
+            assert(verify(entry, hash(algorithm, b"payload")))
+            assert(!verify(entry, hash(algorithm, b"payloaD")))
+        }
+    }
+}
+
+@test
+fn reject_malformed_records() {
+    let text = record(hash(Sha256, b""), "x")
+    for n in 0u64 .. 67 {
+        assert(option.is_none(parse(string.slice(text, 0, n))))
+    }
+    assert(option
+        .is_none(parse("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx  path")))
 }

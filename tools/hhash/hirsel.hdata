@@ -6,7 +6,19 @@ pkg_v1.Package(
     charge: ChargeV1,
     sources: [("main.hirsel", "main")],
     dependencies: [
-        ("checksum", Path(package: "hirsel.ai/checksum", major: 0, path: "../../packages/checksum", authority: [])),
+        (
+            "checksum",
+            Path(
+                package: "hirsel.ai/checksum",
+                major: 0,
+                path: "../../packages/checksum",
+                authority: [],
+            ),
+        ),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
     ],
+    program: Some(Program(
+        module: Some("main"),
+        grants: Some([Stdin, Stdout, Stderr, ReadOnlyDir(".")]),
+    )),
 )

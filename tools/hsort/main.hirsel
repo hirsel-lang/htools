@@ -1,4 +1,160 @@
-fn main() -> u8 {
-    let _ = sort.version()
-    0
+fn local_path(path: String) -> String {
+    let mut name = string.new()
+    std.host_path.normalize(mut name, path)
+    name
+}
+
+type Command {
+    options: sort.Options,
+    parallel: u64,
+    output: Option[String],
+    paths: List[String],
+    help: bool,
+}
+
+fn parse_key(mut o: sort.Options, key: String) -> Result[(), ()] {
+    let b = string.as_bytes(key)
+    let n = list.len(b)
+    let (first, at) = int.scan_decimal_u64(b, 0, n) ?=> |_| ()
+    if first == 0 {
+        return Error(())
+    }
+    o.first = first
+    o.last = 0
+    let mut i = at
+    while i < n {
+        if b[i] == 44 && o.last == 0 {
+            let (last, end) = int.scan_decimal_u64(b, i + 1, n) ?=> |_| ()
+            if last == 0 {
+                return Error(())
+            }
+            o.last = last
+            i = end
+        } else {
+            if b[i] == b'n' {
+                o.numeric = true
+            } else if b[i] == b'r' {
+                o.reverse = true
+            } else {
+                return Error(())
+            }
+            i += 1
+        }
+    }
+    Ok(())
+}
+
+fn parse(argv: Args) -> Result[Command, ()] {
+    let mut command = Command(
+        options: sort.defaults(),
+        parallel: 1,
+        paths: [],
+        output: None,
+        help: false,
+    )
+    let mut i = 0u64
+    let mut literal = false
+    while i < args.len(argv) {
+        let arg = args.get(argv, i) ?=> |_| ()
+        i += 1
+        if literal || arg == "-" || !string.starts_with(arg, "-") {
+            list.push(mut command.paths, clone(arg))
+        } else if arg == "--" {
+            literal = true
+        } else if arg == "--help" {
+            command.help = true
+        } else if let Some(raw) = string.strip_prefix(arg, "--parallel=") {
+            command.parallel = int.parse_uint(raw, 10) ?=> |_| ()
+            if command.parallel == 0 {
+                return Error(())
+            }
+        } else {
+            let b = string.as_bytes(arg)
+            for j in 1u64 .. list.len(b) {
+                let flag = b[j]
+                if flag == b'n' {
+                    command.options.numeric = true
+                } else if flag == b'r' {
+                    command.options.reverse = true
+                } else if flag == b'u' {
+                    command.options.unique = true
+                } else if flag == b'o' || flag == b'k' || flag == b't' {
+                    let value = if j + 1 < list.len(b) {
+                        clone(string.slice(arg, j + 1, list.len(b)))
+                    } else {
+                        let next = args.get(argv, i) ?=> |_| ()
+                        i += 1
+                        clone(next)
+                    }
+                    if flag == b'o' {
+                        command.output = Some(take value)
+                    } else if flag == b'k' {
+                        parse_key(mut command.options, value)?
+                    } else {
+                        if string.byte_len(value) != 1 {
+                            return Error(())
+                        }
+                        command.options.separator = Some(string.as_bytes(value)[0])
+                    }
+                    break
+                } else {
+                    return Error(())
+                }
+            }
+        }
+    }
+    if list.len(command.paths) == 0 {
+        list.push(mut command.paths, "-")
+    }
+    Ok(take command)
+}
+
+pub fn main(
+    argv: Args,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+    d: Dir,
+    tasks: Tasks,
+    pool: Cores,
+) -> Result[(), Exit] waits {
+    let usage = "usage: hsort [-nru] [-k F[,G]] [-t SEP] [--parallel=N] [-o FILE] [FILE...]\n"
+    let Ok(take cmd) = parse(argv) else {
+        let _ = stderr.write(err, usage)
+        return Error(Exit(status: 2))
+    }
+    if cmd.help {
+        stdout.write(out, usage) ?=> |_| Exit(status: 2);
+        return Ok(())
+    }
+    let mut data: Bytes = []
+    for path in cmd.paths {
+        let ok = if path == "-" {
+            result.is_ok(std.io.read_all(input, mut data))
+        } else {
+            result.is_ok(std.file.read(d, mut data, local_path(path)))
+        }
+        if !ok {
+            let _ = stderr.write(err, "hsort: cannot read \(path)\n")
+            return Error(Exit(status: 2))
+        }
+        let n = list.len(data)
+        if n > 0 && data[n - 1] != 10 {
+            list.push(mut data, 10)
+        }
+    }
+    let rendered = if cmd.parallel == 1 {
+        sort.sorted(data, cmd.options)
+    } else {
+        sort.parallel(tasks, pool, take data, cmd.options, cmd.parallel) ?=> |_| Exit(status: 2)
+    }
+    match cmd.output {
+        None => stdout.write_bytes(out, rendered) ?=> |_| Exit(status: 2),
+        Some(path) => {
+            let mut f = std.file.open(d, local_path(path), Write) ?=> |_| Exit(status: 2)
+            std.file.write_all(mut f, rendered) ?=> |_| Exit(status: 2)
+            std.file.close(take f) ?=> |_| Exit(status: 2)
+        },
+    }
+    Ok(())
 }

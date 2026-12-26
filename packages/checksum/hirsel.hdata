@@ -5,7 +5,23 @@ pkg_v1.Package(
     description: Some("Streaming SHA-256 and BLAKE3 checksum generator and verifier."),
     charge: ChargeV1,
     sources: [("checksum.hirsel", "checksum")],
-    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    dependencies: [
+        (
+            "blake3",
+            Published(
+                package: "hirsel.ai/blake3",
+                major: 1,
+                root: "sha256:3cbbf1336d12aca987554e74aaa3d04c2ce60e582d3121a4305dbb5fd7ae5618",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/iroh",
+                    rev: "934e4f32ef8dc38f0a8cc411db272caa1038c680",
+                    dir: Some("libs/blake3"),
+                ),
+                authority: [],
+            ),
+        ),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+    ],
     tests: Some(Tests(
         sources: [("laws.hirsel", "checksum")],
         root_limit: Some(67108864),

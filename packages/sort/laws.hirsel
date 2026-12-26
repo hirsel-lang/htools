@@ -1,4 +1,74 @@
 @test
-fn version_present() {
-    assert(version() == "0.1.0")
+fn raw_lines_and_missing_lf() {
+    assert(sorted(b"", defaults()) == b"")
+    assert(sorted(b"\xff\n\nz\r\na\x00\nz", defaults()) == b"\na\x00\nz\nz\r\n\xff\n")
+}
+
+@test
+fn exact_signed_decimal_order() {
+    let mut o = defaults()
+    o.numeric = true
+    assert(
+        sorted(b"2.001\n-1.10\n-1.2\n-.3\n-0\n+4\n.2\n2.01\n2.0\n2", o)
+            == b"-1.2\n-1.10\n-.3\n+4\n-0\n.2\n2\n2.0\n2.001\n2.01\n",
+    )
+    assert(
+        sorted(
+            b"100000000000000000000\n99999999999999999999\n.0000000000000000002\n.0000000000000000001",
+            o,
+        )
+            == b".0000000000000000001\n.0000000000000000002\n99999999999999999999\n100000000000000000000\n",
+    )
+}
+
+@test
+fn stable_key_unique_reverse() {
+    let mut o = defaults()
+    o.first = 2
+    o.last = 2
+    o.separator = Some(44)
+    o.numeric = true
+    o.unique = true
+    o.reverse = true
+    assert(
+        sorted(b"x,02,z\na,2.0,a\nb,-1,z\nc,10,j\nq,0\nz,-.0", o)
+            == b"c,10,j\nx,02,z\nq,0\nb,-1,z\n",
+    )
+    o.numeric = false
+    assert(sorted(b"z,b,c\na,b,a\ns,a\nq,c", o) == b"q,c\nz,b,c\ns,a\n")
+}
+
+@test
+fn radix_prefix_ties_and_repeated_values() {
+    let mut data: Bytes = []
+    let mut expected: Bytes = []
+    for i in 0u64 .. 1000 {
+        list.append(mut data, string.as_bytes("prefix00\(i % 7)\n"))
+    }
+    for i in 0u64 .. 7 {
+        list.append(mut expected, string.as_bytes("prefix00\(6 - i)\n"))
+    }
+    let mut o = defaults()
+    o.unique = true
+    o.reverse = true
+    assert(sorted(data, o) == expected)
+}
+
+@test
+fn radix_orders_signed_integers_and_keeps_first_ties() {
+    let mut data: Bytes = []
+    let mut expected: Bytes = []
+    for i in 0i64 .. 1024 {
+        let x = (i * 193) % 512 - 256
+        list.append(mut data, string.as_bytes("\(x) \(i)\n"))
+    }
+    for i in 0i64 .. 512 {
+        let x = i - 256
+        let index = i * 321 % 512
+        list.append(mut expected, string.as_bytes("\(x) \(index)\n"))
+    }
+    let mut o = defaults()
+    o.numeric = true
+    o.unique = true
+    assert(sorted(data, o) == expected)
 }

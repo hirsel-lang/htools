@@ -1,4 +1,132 @@
-fn main() -> u8 {
-    let _ = checksum.version()
-    0
+fn local_path(path: String) -> String {
+    let mut name = string.new()
+    std.host_path.normalize(mut name, path)
+    name
+}
+
+fn source(d: Dir, input: Stdin, path: String) -> Result[std.io.Input, ()] waits {
+    if path == "-" {
+        return Ok(Stdin(input))
+    }
+    Ok(File(std.file.open(d, local_path(path), Read) ?=> |_| ()))
+}
+
+fn digest(
+    d: Dir,
+    input: Stdin,
+    path: String,
+    algorithm: checksum.Algorithm,
+    mut buf: Bytes,
+) -> Result[Inline[u8, 32], ()] waits {
+    let mut src = source(d, input, path)?
+    let mut h = checksum.start(algorithm)
+    loop {
+        list.clear(mut buf)
+        let n = match src {
+            File(mut f) => std.file.read_into(mut f, mut buf) ?=> |_| (),
+            Stdin(i) => stdin.read(i, mut buf, Never) ?=> |_| (),
+        }
+        if n == 0 {
+            break
+        }
+        checksum.add(mut h, buf)
+    }
+    Ok(checksum.finish(h))
+}
+
+fn check(
+    d: Dir,
+    input: Stdin,
+    out: Stdout,
+    path: String,
+    algorithm: checksum.Algorithm,
+    mut buf: Bytes,
+) -> Result[bool, ()] waits {
+    let mut lines = std.io.lines(source(d, input, path)?, 65536)
+    let mut line = string.new()
+    let mut good = true
+    let mut found = false
+    while std.io.read_line(mut lines, mut line) ?=> |_| () {
+        let Some(entry) = checksum.parse(line) else {
+            continue
+        }
+        found = true
+        let status = match digest(d, input, entry.path, algorithm, mut buf) {
+            Ok(actual) => if checksum.verify(entry, actual) {
+                "OK"
+            } else {
+                "FAILED"
+            },
+            Error(_) => "FAILED open or read",
+        }
+        if status != "OK" {
+            good = false
+        }
+        stdout.write(out, "\(entry.path): \(status)\n") ?=> |_| ()
+    }
+    Ok(found && good)
+}
+
+pub fn main(argv: Args, input: Stdin, out: Stdout, err: Stderr, d: Dir) -> Result[(), Exit] waits {
+    let mut algorithm: checksum.Algorithm = Sha256
+    let mut checking = false
+    let mut literal = false
+    let mut paths: List[String] = []
+    for i in 0u64 .. args.len(argv) {
+        let Some(arg) = args.get(argv, i) else {
+            continue
+        }
+        if literal || arg == "-" || !string.starts_with(arg, "-") {
+            list.push(mut paths, clone(arg))
+        } else if arg == "--" {
+            literal = true
+        } else if arg == "--blake3" {
+            algorithm = Blake3
+        } else if arg == "--sha256" {
+            algorithm = Sha256
+        } else if arg == "-c" || arg == "--check" {
+            checking = true
+        } else if arg == "--help" {
+            stdout.write(out, "usage: hhash [--sha256|--blake3] [-c] [FILE...]\n")
+                ?=> |_| Exit(status: 1);
+            return Ok(())
+        } else {
+            let _ = stderr.write(err, "hhash: invalid option \(arg)\n");
+            return Error(Exit(status: 1))
+        }
+    }
+    if list.len(paths) == 0 {
+        list.push(mut paths, "-")
+    }
+    let mut buf: Bytes = list.with_capacity(262144)
+    let mut failed = false
+    for path in paths {
+        let result = if checking {
+            check(d, input, out, path, algorithm, mut buf)
+        } else {
+            match digest(d, input, path, algorithm, mut buf) {
+                Ok(value) => {
+                    stdout.write(out, checksum.record(value, path)) ?=> |_| Exit(status: 1)
+                    Ok(true)
+                },
+                Error(_) => Error(()),
+            }
+        }
+        match result {
+            Ok(true) => {},
+            Ok(false) => {
+                let _ = stderr.write(err, "hhash: verification failed for \(path)\n");
+                failed = true
+            },
+            Error(_) => {
+                let _ = stderr.write(err, "hhash: cannot read \(path)\n");
+                failed = true
+            },
+        }
+    }
+    if failed {
+        Error(Exit(status: 1))
+    } else {
+        Ok(())
+    }
 }
