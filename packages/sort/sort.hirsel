@@ -173,14 +173,16 @@ fn primary[T: integer + cross](data: Bytes, a: Row[T], b: Row[T], o: Options) ->
     if a.prefix != b.prefix {
         return order.compare(a.prefix, b.prefix)
     }
-    if !o.numeric && o.first == 1 && o.last == 0 {
-        return list.compare_bytes(
-            list.slice(data, int.narrow(a.lo), int.narrow(a.hi)),
-            list.slice(data, int.narrow(b.lo), int.narrow(b.hi)),
-        )
+    let sa = list.slice(data, int.narrow(a.lo), int.narrow(a.hi))
+    let sb = list.slice(data, int.narrow(b.lo), int.narrow(b.hi))
+    if o.first == 1 && o.last == 0 {
+        if o.numeric {
+            return compare_decimal(sa, sb)
+        }
+        return list.compare_bytes(sa, sb)
     }
-    let x = key_part(list.slice(data, int.narrow(a.lo), int.narrow(a.hi)), o)
-    let y = key_part(list.slice(data, int.narrow(b.lo), int.narrow(b.hi)), o)
+    let x = key_part(sa, o)
+    let y = key_part(sb, o)
     if o.numeric {
         compare_decimal(x, y)
     } else {
@@ -208,13 +210,231 @@ fn compare[T: integer + cross](data: Bytes, a: Row[T], b: Row[T], o: Options) ->
     }
 }
 
-fn sort_run[T: integer + cross](data: Bytes, mut rows: List[Row[T]], o: Options) {
-    list.sort(
+fn compare_suffix[T: integer + cross](
+    data: Bytes,
+    a: Row[T],
+    b: Row[T],
+    skip: u64,
+    reverse: bool,
+) -> Order noalloc {
+    let cmp = list.compare_bytes(
+        list.slice(data, int.narrow(a.lo) + skip, int.narrow(a.hi)),
+        list.slice(data, int.narrow(b.lo) + skip, int.narrow(b.hi)),
+    )
+    if reverse {
+        order.reverse(cmp)
+    } else {
+        cmp
+    }
+}
+
+fn insertion_sort_rows[T: integer + cross](
+    mut rows: List[Row[T]],
+    lo: u64,
+    hi: u64,
+    before: scoped fn(Row[T], Row[T]) -> Order,
+) {
+    if hi - lo < 2 {
+        return
+    }
+    for i in lo + 1 .. hi {
+        let item = rows[i]
+        let mut j = i
+        while j > lo {
+            let prev = rows[j - 1]
+            if before(item, prev) != Less {
+                break
+            }
+            rows[j] = prev
+            j -= 1
+        }
+        if j != i {
+            rows[j] = item
+        }
+    }
+}
+
+fn partition_equal_rows[T: integer + cross](
+    mut rows: List[Row[T]],
+    a: u64,
+    hi: u64,
+    before: scoped fn(Row[T], Row[T]) -> Order,
+) -> u64 {
+    let pivot = rows[hi]
+    let mut store = a
+    for i in a .. hi {
+        if before(rows[i], pivot) == Equal {
+            list.swap(mut rows, i, store)
+            store += 1
+        }
+    }
+    list.swap(mut rows, store, hi)
+    store
+}
+
+fn partition_rows[T: integer + cross](
+    mut rows: List[Row[T]],
+    lo: u64,
+    a: u64,
+    b: u64,
+    before: scoped fn(Row[T], Row[T]) -> Order,
+) -> (u64, bool) {
+    let mid = a + (b - a) / 2
+    let hi = b - 1
+    if before(rows[mid], rows[a]) == Less {
+        list.swap(mut rows, mid, a)
+    }
+    if before(rows[hi], rows[a]) == Less {
+        list.swap(mut rows, hi, a)
+    }
+    if before(rows[mid], rows[hi]) == Less {
+        list.swap(mut rows, mid, hi)
+    }
+    if a > lo && before(rows[a - 1], rows[hi]) == Equal {
+        return (partition_equal_rows(mut rows, a, hi, before), true)
+    }
+    let pivot = rows[hi]
+    let mut store = a
+    for i in a .. hi {
+        if before(rows[i], pivot) == Less {
+            list.swap(mut rows, i, store)
+            store += 1
+        }
+    }
+    list.swap(mut rows, store, hi)
+    (store, false)
+}
+
+fn sort_range_rows[T: integer + cross](
+    mut rows: List[Row[T]],
+    lo: u64,
+    start: u64,
+    end: u64,
+    limit: u64,
+    before: scoped fn(Row[T], Row[T]) -> Order,
+) {
+    let mut a = start
+    let mut b = end
+    let mut depth = limit
+    while b - a > 16 {
+        if depth == 0 {
+            list.heap_sort_by_index(
+                mut rows,
+                a,
+                b,
+                scoped fn(items: List[Row[T]], i: u64, j: u64) -> Order {
+                    before(items[i], items[j])
+                },
+                fn(mut items: List[Row[T]], i: u64, j: u64) {
+                    list.swap(mut items, i, j)
+                },
+            )
+            return
+        }
+        depth -= 1
+        let (p, grouped_equals) = partition_rows(mut rows, lo, a, b, before)
+        if grouped_equals {
+            a = p + 1
+            continue
+        }
+        if p - a < b - p {
+            sort_range_rows(mut rows, lo, a, p, depth, before)
+            a = p + 1
+        } else {
+            sort_range_rows(mut rows, lo, p + 1, b, depth, before)
+            b = p
+        }
+    }
+    insertion_sort_rows(mut rows, a, b, before)
+}
+
+fn sort_slice[T: integer + cross](
+    mut rows: List[Row[T]],
+    lo: u64,
+    hi: u64,
+    before: scoped fn(Row[T], Row[T]) -> Order,
+) {
+    let n = hi - lo
+    if n <= 16 {
+        insertion_sort_rows(mut rows, lo, hi, before)
+        return
+    }
+    let descending = before(rows[lo + 1], rows[lo]) == Less
+    let mut run = lo + 2
+    while run < hi && (before(rows[run], rows[run - 1]) == Less) == descending {
+        run += 1
+    }
+    if run == hi {
+        if descending {
+            let mut a = lo
+            let mut b = hi
+            while a + 1 < b {
+                b -= 1
+                list.swap(mut rows, a, b)
+                a += 1
+            }
+        }
+        return
+    }
+    let mut limit = 0u64
+    let mut m = n
+    while m > 1 {
+        limit += 2
+        m /= 2
+    }
+    sort_range_rows(mut rows, lo, lo, hi, limit, before)
+}
+
+fn sort_run[T: integer + cross](data: Bytes, mut rows: List[Row[T]], lo: u64, hi: u64, o: Options) {
+    sort_slice(
         mut rows,
+        lo,
+        hi,
         scoped fn(a: Row[T], b: Row[T]) -> Order {
             compare(data, a, b, o)
         },
     )
+}
+
+fn sort_suffix[T: integer + cross](
+    data: Bytes,
+    mut rows: List[Row[T]],
+    lo: u64,
+    hi: u64,
+    skip: u64,
+    reverse: bool,
+) {
+    sort_slice(
+        mut rows,
+        lo,
+        hi,
+        scoped fn(a: Row[T], b: Row[T]) -> Order {
+            compare_suffix(data, a, b, skip, reverse)
+        },
+    )
+}
+
+fn words_equal[T: integer + cross](
+    data: Bytes,
+    rows: List[Row[T]],
+    lo: u64,
+    hi: u64,
+    skip: u64,
+    base: u64,
+) -> bool noalloc {
+    let q = (hi - lo) >> 2
+    if list.word_be(data, int.narrow(rows[hi - 1].lo) + skip) != base
+        || list.word_be(data, int.narrow(rows[lo + q * 2].lo) + skip) != base
+        || list.word_be(data, int.narrow(rows[lo + q].lo) + skip) != base
+        || list.word_be(data, int.narrow(rows[lo + q * 3].lo) + skip) != base
+        || list.word_be(data, int.narrow(rows[lo + 1].lo) + skip) != base {
+        return false
+    }
+    let mut diff = 0u64
+    for i in lo + 2 .. hi - 1 {
+        diff |= base ^ list.word_be(data, int.narrow(rows[i].lo) + skip)
+    }
+    diff == 0
 }
 
 fn refine[T: integer + cross](
@@ -224,6 +444,7 @@ fn refine[T: integer + cross](
     lo: u64,
     hi: u64,
     start: u64,
+    known_min: u64,
     o: Options,
     depth: u64,
 ) {
@@ -247,16 +468,31 @@ fn refine[T: integer + cross](
         }
         return
     }
-    let first = rows[lo]
     let mut skip = start
-    let mut min_len: u64 = int.narrow(first.hi) - int.narrow(first.lo)
-    for i in lo .. hi {
-        let r = rows[i]
-        min_len = order.min(min_len, int.narrow(r.hi) - int.narrow(r.lo))
-    }
     if depth < 16 {
-        while skip + 8 <= min_len {
+        let first = rows[lo]
+        let mut min_len = known_min
+        let mut computed_min = false
+        while true {
+            if skip + 8 > min_len {
+                if computed_min {
+                    break
+                }
+                computed_min = true
+                min_len = int.narrow(first.hi) - int.narrow(first.lo)
+                for i in lo + 1 .. hi {
+                    let r = rows[i]
+                    min_len = order.min(min_len, int.narrow(r.hi) - int.narrow(r.lo))
+                }
+                if skip + 8 > min_len {
+                    break
+                }
+            }
             let base: u64 = list.word_be(data, int.narrow(first.lo) + skip)
+            if hi - lo >= 256 && words_equal(data, rows, lo, hi, skip, base) {
+                skip += 8
+                continue
+            }
             let mut diff = 0u64
             for i in lo .. hi {
                 let r = rows[i]
@@ -265,7 +501,7 @@ fn refine[T: integer + cross](
                 rows[i].prefix = w
             }
             if diff == 0 {
-                skip += 8;
+                skip += 8
                 continue
             }
             let shift: u64 = 56 - (int.widen(int.leading_zeros(diff)) & 56)
@@ -296,6 +532,7 @@ fn refine[T: integer + cross](
                 offsets[k] += 1
             }
             list.copy_from_slice(mut rows, lo, list.slice(tmp, lo, hi))
+            let next_skip = skip + 8 - shift / 8
             at = lo
             for j in low .. high + 1 {
                 let k = if o.reverse {
@@ -305,28 +542,57 @@ fn refine[T: integer + cross](
                 }
                 let end = offsets[k]
                 if end - at > 1 {
-                    refine(data, mut rows, mut tmp, at, end, skip + 8 - shift / 8, o, depth + 1)
+                    refine(data, mut rows, mut tmp, at, end, next_skip, min_len, o, depth + 1)
                 }
                 at = end
             }
             return
         }
     }
-    let mut group: List[Row[T]] = list.with_capacity(hi - lo)
-    list.append(mut group, list.slice(rows, lo, hi))
-    for i in 0u64 .. list.len(group) {
-        group[i].prefix = 0
-    }
-    sort_run(data, mut group, o)
-    list.copy_from_slice(mut rows, lo, group)
+    sort_suffix(data, mut rows, lo, hi, skip, o.reverse)
 }
 
-fn radix[T: integer + cross](data: Bytes, mut rows: List[Row[T]], o: Options, common: u64) {
+fn radix_ties[T: integer + cross](
+    data: Bytes,
+    mut rows: List[Row[T]],
+    mut tmp: List[Row[T]],
+    o: Options,
+    common: u64,
+    shortest: u64,
+) {
     let n = list.len(rows)
-    if n < 128 {
-        sort_run(data, mut rows, o);
-        return
+    let mut lo = 0u64
+    while lo < n {
+        let mut hi = lo + 1
+        while hi < n && rows[hi].prefix == rows[lo].prefix {
+            hi += 1
+        }
+        if hi - lo > 1 && common > 0 {
+            if list.is_empty(tmp) {
+                tmp = list.with_capacity(n)
+                list.fill(mut tmp, n, rows[0])
+            }
+            for j in hi .. order.min(n, hi + hi - lo) {
+                let key: u64 = int.narrow(rows[j].lo) + common
+                list.prefetch(data, key)
+                list.prefetch(data, key + 48)
+            }
+            refine(data, mut rows, mut tmp, lo, hi, common, shortest, o, 0)
+        } else if hi - lo > 1 {
+            sort_run(data, mut rows, lo, hi, o)
+        }
+        lo = hi
     }
+}
+
+fn radix_8[T: integer + cross](
+    data: Bytes,
+    mut rows: List[Row[T]],
+    o: Options,
+    common: u64,
+    shortest: u64,
+) {
+    let n = list.len(rows)
     let mut tmp: List[Row[T]] = list.with_capacity(n)
     list.fill(mut tmp, n, rows[0])
     let first = rows[0].prefix
@@ -336,20 +602,15 @@ fn radix[T: integer + cross](data: Bytes, mut rows: List[Row[T]], o: Options, co
     }
     while variation != 0 {
         let shift: u64 = int.widen(int.trailing_zeros(variation))
-        let mask = if n >= 16384 && ((variation >> shift) & 3840) != 0 {
-            4095u64
-        } else {
-            255u64
-        }
-        variation &= ~(mask << shift)
-        let mut offsets: Inline[u64, 4096] = [0; 4096]
+        variation &= ~(255u64 << shift)
+        let mut offsets: Inline[u64, 256] = [0; 256]
         for r in rows {
-            offsets[(r.prefix >> shift) & mask] += 1
+            offsets[(r.prefix >> shift) & 255] += 1
         }
         let mut at = 0u64
-        for j in 0u64 .. mask + 1 {
+        for j in 0u64 .. 256 {
             let k = if o.reverse {
-                mask - j
+                255 - j
             } else {
                 j
             }
@@ -358,35 +619,190 @@ fn radix[T: integer + cross](data: Bytes, mut rows: List[Row[T]], o: Options, co
             at += count
         }
         for r in rows {
-            let k = (r.prefix >> shift) & mask
+            let k = (r.prefix >> shift) & 255
             tmp[offsets[k]] = r
             offsets[k] += 1
         }
         tmp = replace(mut rows, take tmp)
     }
-    if common == 0 {
-        list.clear(mut tmp)
+    radix_ties(data, mut rows, mut tmp, o, common, shortest)
+}
+
+fn radix_12[T: integer + cross](
+    data: Bytes,
+    mut rows: List[Row[T]],
+    o: Options,
+    common: u64,
+    shortest: u64,
+) {
+    let n = list.len(rows)
+    let mut tmp: List[Row[T]] = list.with_capacity(n)
+    list.fill(mut tmp, n, rows[0])
+    let first = rows[0].prefix
+    let mut variation = 0u64
+    for r in rows {
+        variation |= r.prefix ^ first
     }
-    let mut lo = 0u64
-    while lo < n {
-        let mut hi = lo + 1
-        while hi < n && rows[hi].prefix == rows[lo].prefix {
-            hi += 1
-        }
-        if hi - lo > 1 && common > 0 {
-            for j in hi .. order.min(n, hi + hi - lo) {
-                let key: u64 = int.narrow(rows[j].lo) + common
-                list.prefetch(data, key)
-                list.prefetch(data, key + 48)
+    while variation != 0 {
+        let shift: u64 = int.widen(int.trailing_zeros(variation))
+        if ((variation >> shift) & 3840) != 0 {
+            variation &= ~(4095u64 << shift)
+            let mut offsets: Inline[u64, 4096] = [0; 4096]
+            for r in rows {
+                offsets[(r.prefix >> shift) & 4095] += 1
             }
-            refine(data, mut rows, mut tmp, lo, hi, common, o, 0)
-        } else if hi - lo > 1 {
-            list.append(mut tmp, list.slice(rows, lo, hi))
-            sort_run(data, mut tmp, o)
-            list.copy_from_slice(mut rows, lo, tmp)
-            list.clear(mut tmp)
+            let mut at = 0u64
+            for j in 0u64 .. 4096 {
+                let k = if o.reverse {
+                    4095 - j
+                } else {
+                    j
+                }
+                let count = offsets[k]
+                offsets[k] = at
+                at += count
+            }
+            for r in rows {
+                let k = (r.prefix >> shift) & 4095
+                tmp[offsets[k]] = r
+                offsets[k] += 1
+            }
+            tmp = replace(mut rows, take tmp)
+        } else {
+            variation &= ~(255u64 << shift)
+            let mut offsets: Inline[u64, 256] = [0; 256]
+            for r in rows {
+                offsets[(r.prefix >> shift) & 255] += 1
+            }
+            let mut at = 0u64
+            for j in 0u64 .. 256 {
+                let k = if o.reverse {
+                    255 - j
+                } else {
+                    j
+                }
+                let count = offsets[k]
+                offsets[k] = at
+                at += count
+            }
+            for r in rows {
+                let k = (r.prefix >> shift) & 255
+                tmp[offsets[k]] = r
+                offsets[k] += 1
+            }
+            tmp = replace(mut rows, take tmp)
         }
-        lo = hi
+    }
+    radix_ties(data, mut rows, mut tmp, o, common, shortest)
+}
+
+fn radix[T: integer + cross](
+    data: Bytes,
+    mut rows: List[Row[T]],
+    o: Options,
+    common: u64,
+    shortest: u64,
+) {
+    let n = list.len(rows)
+    if n < 128 {
+        sort_run(data, mut rows, 0, n, o);
+        return
+    }
+    if o.reverse {
+        let mut i = 1u64
+        while i < n && rows[i].prefix <= rows[i - 1].prefix {
+            i += 1
+        }
+        if i == n {
+            let mut tmp: List[Row[T]] = []
+            radix_ties(data, mut rows, mut tmp, o, common, shortest)
+            return
+        }
+        if i == 1 {
+            let mut j = 2u64
+            while j < n && rows[j].prefix >= rows[j - 1].prefix {
+                j += 1
+            }
+            if j == n {
+                let mut a = 0u64
+                let mut b = n
+                while a + 1 < b {
+                    b -= 1
+                    list.swap(mut rows, a, b)
+                    a += 1
+                }
+                let mut lo = 0u64
+                while lo < n {
+                    let mut hi = lo + 1
+                    while hi < n && rows[hi].prefix == rows[lo].prefix {
+                        hi += 1
+                    }
+                    if hi - lo > 1 {
+                        let mut x = lo
+                        let mut y = hi
+                        while x + 1 < y {
+                            y -= 1
+                            list.swap(mut rows, x, y)
+                            x += 1
+                        }
+                    }
+                    lo = hi
+                }
+                let mut tmp: List[Row[T]] = []
+                radix_ties(data, mut rows, mut tmp, o, common, shortest)
+                return
+            }
+        }
+    } else {
+        let mut i = 1u64
+        while i < n && rows[i].prefix >= rows[i - 1].prefix {
+            i += 1
+        }
+        if i == n {
+            let mut tmp: List[Row[T]] = []
+            radix_ties(data, mut rows, mut tmp, o, common, shortest)
+            return
+        }
+        if i == 1 {
+            let mut j = 2u64
+            while j < n && rows[j].prefix <= rows[j - 1].prefix {
+                j += 1
+            }
+            if j == n {
+                let mut a = 0u64
+                let mut b = n
+                while a + 1 < b {
+                    b -= 1
+                    list.swap(mut rows, a, b)
+                    a += 1
+                }
+                let mut lo = 0u64
+                while lo < n {
+                    let mut hi = lo + 1
+                    while hi < n && rows[hi].prefix == rows[lo].prefix {
+                        hi += 1
+                    }
+                    if hi - lo > 1 {
+                        let mut x = lo
+                        let mut y = hi
+                        while x + 1 < y {
+                            y -= 1
+                            list.swap(mut rows, x, y)
+                            x += 1
+                        }
+                    }
+                    lo = hi
+                }
+                let mut tmp: List[Row[T]] = []
+                radix_ties(data, mut rows, mut tmp, o, common, shortest)
+                return
+            }
+        }
+    }
+    if n < 16384 {
+        radix_8(data, mut rows, o, common, shortest)
+    } else {
+        radix_12(data, mut rows, o, common, shortest)
     }
 }
 
@@ -470,6 +886,7 @@ fn run[T: integer + cross](
         } else {
             0
         },
+        shortest,
     )
     if lexical && (start != 0 || end != list.len(data) || o.unique) {
         for i in 0u64 .. list.len(rows) {
