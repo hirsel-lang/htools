@@ -14,10 +14,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/toml",
                 major: 1,
-                root: "sha256:8c124468668182b1df773961132fa2598c330b525ce8b01cf6f3b3489d300a50",
+                root: "sha256:bfbeee56453952071f711c2d2994ddc0515cc2de25eadc833a7008f2388e5666",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/formats",
-                    rev: "3788314e7cd2ebcf6b93cfbfd8f2f87396421cf3",
+                    rev: "368f41572ea0f2f5c68de33116bc2d0c8aaeb696",
                     dir: Some("packages/toml"),
                 ),
                 authority: [],

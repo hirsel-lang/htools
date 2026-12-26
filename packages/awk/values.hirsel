@@ -26,23 +26,23 @@ fn boolean(b: bool) -> Value {
     )
 }
 
+fn short_decimal(b: Bytes, lo: u64, hi: u64) -> Option[f64] {
+    if lo != hi && hi - lo <= 15 {
+        if let Ok(n) = int.parse_decimal_span(b, lo, hi, 999999999999999) {
+            return Some(as_float(n))
+        }
+    }
+    None
+}
+
 fn parse_number(s: String) -> Option[f64] {
     let t = string.trim_ascii(s)
     if string.is_empty(t) {
         return None
     }
     let b = string.as_bytes(t)
-    let mut x = 0u64
-    if list.len(b) <= 15 {
-        let mut i = 0u64
-        while i < list.len(b) && b[i] >= b'0' && b[i] <= b'9' {
-            let d: u64 = int.widen(b[i] - b'0')
-            x = x * 10 + d
-            i += 1
-        }
-        if i == list.len(b) {
-            return Some(as_float(x))
-        }
+    if let Some(x) = short_decimal(b, 0, list.len(b)) {
+        return Some(x)
     }
     match std.float.parse64(t) {
         Ok(n) => Some(n),
@@ -57,18 +57,17 @@ fn input_value(s: String) -> Value {
     }
 }
 
+fn numeric_prefix(s: String) -> f64 {
+    let t = string.trim_ascii(s)
+    let end = decimal_end(t, 0)
+    option.unwrap_or(parse_number(string.slice(t, 0, end)), 0.0)
+}
+
 fn numeric(v: Value) -> f64 {
     match v {
         Missing => 0.0,
         Numeric(x) | StrNum(_, x) => x,
-        Str(s) => {
-            let t = string.trim_ascii(s)
-            let end = decimal_end(t, 0)
-            match parse_number(string.slice(t, 0, end)) {
-                Some(x) => x,
-                None => 0.0
-            }
-        },
+        Str(s) => numeric_prefix(s),
     }
 }
 
@@ -223,8 +222,10 @@ fn compare(a: Value, b: Value) -> Order {
     if let Str(_) = b {
         return order.compare(display(a), display(b))
     }
-    let x = numeric(a)
-    let y = numeric(b)
+    compare_numbers(numeric(a), numeric(b))
+}
+
+fn compare_numbers(x: f64, y: f64) -> Order {
     if float.lt(x, y) {
         Less
     } else if float.gt(x, y) {
@@ -234,15 +235,27 @@ fn compare(a: Value, b: Value) -> Order {
     }
 }
 
+fn relation(op: Binary, cmp: Order) -> bool {
+    match op {
+        EqualTo => cmp == Equal,
+        Unequal => cmp != Equal,
+        LessThan => cmp == Less,
+        AtMost => cmp != Greater,
+        GreaterThan => cmp == Greater,
+        AtLeast => cmp != Less,
+        _ => fail("expected comparison"),
+    }
+}
+
 fn compute(op: Binary, a: Value, b: Value) -> Result[Value, String] {
     match op {
         Concat => return Ok(Str("\(display(a))\(display(b))")),
-        EqualTo => return Ok(boolean(compare(a, b) == Equal)),
-        Unequal => return Ok(boolean(compare(a, b) != Equal)),
-        LessThan => return Ok(boolean(compare(a, b) == Less)),
-        AtMost => return Ok(boolean(compare(a, b) != Greater)),
-        GreaterThan => return Ok(boolean(compare(a, b) == Greater)),
-        AtLeast => return Ok(boolean(compare(a, b) != Less)),
+        EqualTo
+            | Unequal
+            | LessThan
+            | AtMost
+            | GreaterThan
+            | AtLeast => return Ok(boolean(relation(op, compare(a, b)))),
         _ => {},
     }
     let x = numeric(a)

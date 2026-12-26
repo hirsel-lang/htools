@@ -6,7 +6,7 @@ pkg_v1.Lock(
                 version: "0.1.0",
                 dir: "packages/awk",
             ),
-            edges: ["hirsel.ai/sd@0", "std@1"],
+            edges: ["hirsel.ai/scan@1", "hirsel.ai/sd@0", "std@1"],
         )),
         ("hirsel.ai/blake3@1", LockRow(
             kind: Published(
@@ -26,8 +26,8 @@ pkg_v1.Lock(
         ("hirsel.ai/csv@1", LockRow(
             kind: Published(
                 version: "1.0.3",
-                root: "sha256:a2f5051c9efbf149f3b500aae4f0fb9ced8ba8c47cdc01bbb1ce1bc577862b12",
-                source: Git(url: "https://github.com/hirsel-lang/formats", rev: "3788314e7cd2ebcf6b93cfbfd8f2f87396421cf3", dir: Some("packages/csv")),
+                root: "sha256:24e0b9d03f29ae09c150f9ea5a1c75526292559a62e3ec34eb9314791fb5e0bc",
+                source: Git(url: "https://github.com/hirsel-lang/formats", rev: "368f41572ea0f2f5c68de33116bc2d0c8aaeb696", dir: Some("packages/csv")),
             ),
             edges: ["std@1"],
         )),
@@ -123,7 +123,7 @@ pkg_v1.Lock(
             kind: Published(
                 version: "1.0.0",
                 root: "sha256:5182a86dd6ce10bf491e072e124dc830c5043c7611237d7b6247d8a7bb9cdeae",
-                source: Via("hirsel.ai/scan_files@1"),
+                source: Git(url: "https://github.com/hirsel-lang/formats", rev: "368f41572ea0f2f5c68de33116bc2d0c8aaeb696", dir: Some("packages/scan")),
             ),
             edges: ["std@1"],
         )),
@@ -167,8 +167,8 @@ pkg_v1.Lock(
         ("hirsel.ai/toml@1", LockRow(
             kind: Published(
                 version: "1.0.2",
-                root: "sha256:8c124468668182b1df773961132fa2598c330b525ce8b01cf6f3b3489d300a50",
-                source: Git(url: "https://github.com/hirsel-lang/formats", rev: "3788314e7cd2ebcf6b93cfbfd8f2f87396421cf3", dir: Some("packages/toml")),
+                root: "sha256:bfbeee56453952071f711c2d2994ddc0515cc2de25eadc833a7008f2388e5666",
+                source: Git(url: "https://github.com/hirsel-lang/formats", rev: "368f41572ea0f2f5c68de33116bc2d0c8aaeb696", dir: Some("packages/toml")),
             ),
             edges: ["std@1"],
         )),

@@ -13,10 +13,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/csv",
                 major: 1,
-                root: "sha256:a2f5051c9efbf149f3b500aae4f0fb9ced8ba8c47cdc01bbb1ce1bc577862b12",
+                root: "sha256:24e0b9d03f29ae09c150f9ea5a1c75526292559a62e3ec34eb9314791fb5e0bc",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/formats",
-                    rev: "3788314e7cd2ebcf6b93cfbfd8f2f87396421cf3",
+                    rev: "368f41572ea0f2f5c68de33116bc2d0c8aaeb696",
                     dir: Some("packages/csv"),
                 ),
                 authority: [],

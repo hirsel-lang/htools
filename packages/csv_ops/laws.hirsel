@@ -83,3 +83,26 @@ fn malformed_inputs_are_refused() {
     assert(result.is_err(run(opts(Json), b"a,b\n1")))
     assert(result.is_err(run(opts(Json), b"a,a\n1,2")))
 }
+
+@test
+fn selection_crosses_plain_quoted_and_partial_records() {
+    let data =
+        b"a,b,c\n1,,3\n2,plain,4\n3,\"x,y\",5\r\n4,\"a\nb\",6\n5,abcdefghijklmnopqrstuvwxyz0123456789,7\n6,end,8"
+    check_chunks(
+        Select("a,b"),
+        data,
+        "a,b\n1,\n2,plain\n3,\"x,y\"\n4,\"a\nb\"\n5,abcdefghijklmnopqrstuvwxyz0123456789\n6,end\n",
+    )
+    check_chunks(
+        Select("b"),
+        data,
+        "b\n\"\"\nplain\n\"x,y\"\n\"a\nb\"\nabcdefghijklmnopqrstuvwxyz0123456789\nend\n",
+    )
+    assert(result
+        .is_err(run(
+        opts(Select("a")),
+        b"a,b\n1,2\n3,broken\"quote\n4,another row with a long tail\n",
+    )))
+    assert(result
+        .is_err(run(opts(Select("b")), b"a,b\n1,2\n3\n4,another row with a long tail here\n")))
+}

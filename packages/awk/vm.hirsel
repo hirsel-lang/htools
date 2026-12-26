@@ -24,10 +24,10 @@ fn split_call(mut v: Machine, n: u64) -> Result[Value, String] {
     let s = display(evaluate(mut v))
     let mut fields: List[Span] = list.new()
     if let Regex(i) = delim {
-        split_regex(s, mut v.patterns[i], mut fields)
+        split_regex(s, mut v.patterns[i], mut fields, ALL_FIELDS)
     } else {
         let mut sep = separator(display(value(mut v, delim)))?
-        split_fields(s, mut sep, mut fields)
+        split_fields(s, mut sep, mut fields, ALL_FIELDS)
     }
     let mut array: Map[String, Value] = map.new()
     for i in 0u64 .. list.len(fields) {

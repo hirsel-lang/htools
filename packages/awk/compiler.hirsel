@@ -509,3 +509,22 @@ fn parse(source: String) -> Result[Compiler, String] {
     }
     Ok(take c)
 }
+
+fn field_limit(code: List[Op]) -> u64 {
+    let mut limit = 0u64
+    for op in code {
+        match op {
+            Column(i) => {
+                limit = order.max(limit, i)
+            },
+            Var(i) => if i == NF {
+                return ALL_FIELDS
+            },
+            Field | Assign(_) | Inc(_, _) | Call(Sub, _) | Call(Gsub, _) => return ALL_FIELDS,
+            _ => {},
+        }
+    }
+    limit
+}
+
+const ALL_FIELDS: u64 = 0xffffffffffffffff

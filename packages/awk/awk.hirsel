@@ -36,6 +36,7 @@ type Machine {
     loops: List[Iter],
     line: String,
     fields: List[Span],
+    field_limit: u64,
     sep: Separator,
 }
 
@@ -44,6 +45,8 @@ pub opaque type Program {
     rules: List[Rule],
     names: Map[String, u64],
     vm: Machine,
+    reduction: Option[Reduction],
+    lf: scan.Literals,
 }
 
 fn separator(s: String) -> Result[Separator, String] {
@@ -63,7 +66,7 @@ fn space(b: u8) -> bool {
     b == b' ' || b == b'\t' || b == b'\n'
 }
 
-fn split_regex(s: String, mut m: sd.Matcher, mut fields: List[Span]) {
+fn split_regex(s: String, mut m: sd.Matcher, mut fields: List[Span], limit: u64) {
     let mut i = 0u64
     let mut start = 0u64
     while let Some((lo, hi)) = sd.find(mut m, s, i) {
@@ -74,6 +77,9 @@ fn split_regex(s: String, mut m: sd.Matcher, mut fields: List[Span]) {
             i = end
         } else {
             list.push(mut fields, Span(lo: start, hi: lo))
+            if list.len(fields) == limit {
+                return
+            }
             start = hi
             i = hi
         }
@@ -83,9 +89,9 @@ fn split_regex(s: String, mut m: sd.Matcher, mut fields: List[Span]) {
     }
 }
 
-fn split_fields(s: String, mut sep: Separator, mut fields: List[Span]) {
+fn split_fields(s: String, mut sep: Separator, mut fields: List[Span], limit: u64) {
     list.clear(mut fields)
-    if string.is_empty(s) {
+    if limit == 0 || string.is_empty(s) {
         return
     }
     let b = string.as_bytes(s)
@@ -93,7 +99,7 @@ fn split_fields(s: String, mut sep: Separator, mut fields: List[Span]) {
     let mut i = 0u64
     match sep {
         Whitespace => {
-            while i < size {
+            while i < size && list.len(fields) < limit {
                 while i < size && space(b[i]) {
                     i += 1
                 }
@@ -110,6 +116,9 @@ fn split_fields(s: String, mut sep: Separator, mut fields: List[Span]) {
             let n = string.byte_len(delim)
             while let Some(j) = string.find(s, i, delim) {
                 list.push(mut fields, Span(lo: i, hi: j))
+                if list.len(fields) == limit {
+                    return
+                }
                 i = j + n
             }
             list.push(mut fields, Span(lo: i, hi: size))
@@ -117,17 +126,20 @@ fn split_fields(s: String, mut sep: Separator, mut fields: List[Span]) {
         Scalars => {
             while let Some((_, end)) = string.next_scalar(s, i) {
                 list.push(mut fields, Span(lo: i, hi: end))
+                if list.len(fields) == limit {
+                    return
+                }
                 i = end
             }
         },
-        Expression(mut m) => split_regex(s, mut m, mut fields),
+        Expression(mut m) => split_regex(s, mut m, mut fields, limit),
     }
 }
 
 fn set_record(mut v: Machine, s: String) {
     string.clear(mut v.line)
     string.push(mut v.line, s)
-    split_fields(s, mut v.sep, mut v.fields)
+    split_fields(s, mut v.sep, mut v.fields, v.field_limit)
     v.vars[NF] = scalar(list.len(v.fields))
 }
 
@@ -255,9 +267,19 @@ pub fn compile(source: String) -> Result[Program, String] {
         loops: list.new(),
         line: "",
         fields: list.new(),
+        field_limit: field_limit(code),
         sep: Whitespace,
     )
-    Ok(Program(code: take code, rules: take rules, names: take names, vm: take vm))
+    let reduction = plan_reduction(code, rules)
+    let lf = result.unwrap(scan.compile([b"\n"], 1, 1))
+    Ok(Program(
+        code: take code,
+        rules: take rules,
+        names: take names,
+        vm: take vm,
+        reduction,
+        lf: take lf,
+    ))
 }
 
 pub fn set(mut p: Program, name: String, s: String) -> Result[(), String] {

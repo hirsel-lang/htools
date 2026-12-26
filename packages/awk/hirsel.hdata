@@ -10,8 +10,23 @@ pkg_v1.Package(
         ("compiler.hirsel", "awk"),
         ("values.hirsel", "awk"),
         ("vm.hirsel", "awk"),
+        ("reduce.hirsel", "awk"),
     ],
     dependencies: [
+        (
+            "scan",
+            Published(
+                package: "hirsel.ai/scan",
+                major: 1,
+                root: "sha256:5182a86dd6ce10bf491e072e124dc830c5043c7611237d7b6247d8a7bb9cdeae",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/formats",
+                    rev: "368f41572ea0f2f5c68de33116bc2d0c8aaeb696",
+                    dir: Some("packages/scan"),
+                ),
+                authority: [],
+            ),
+        ),
         ("sd", Path(package: "hirsel.ai/sd", major: 0, path: "../sd", authority: [])),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
     ],

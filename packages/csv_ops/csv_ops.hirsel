@@ -27,6 +27,7 @@ type State {
     names: List[String],
     columns: List[u64],
     stats: List[Summary],
+    contiguous: bool,
     rows: u64,
     ready: bool,
     needle: Option[f64],
@@ -86,6 +87,7 @@ pub fn stream(take opts: Options) -> Result[Stream, String] {
         names: [],
         columns: [],
         stats: [],
+        contiguous: false,
         rows: 0,
         ready: false,
         needle,
@@ -148,6 +150,13 @@ fn prepare(
             while let Some((key, next)) = std.string.next_split(spec, at, ",") {
                 list.push(mut s.columns, column(s.names, std.string.trim_ascii(key))?)
                 at = next
+            }
+            s.contiguous = list.len(s.columns) > 0
+            for i in 0u64 .. list.len(s.columns) {
+                if s.columns[i] != s.columns[0] + i {
+                    s.contiguous = false
+                    break
+                }
             }
         },
         Filter(key, _, _) => list.push(mut s.columns, column(s.names, key)?),
@@ -409,6 +418,24 @@ pub fn feed(mut r: Stream, chunk: Bytes, eof: bool, mut out: String) -> Result[(
     let d = csv.Dialect(delimiter: r.state.opts.delimiter, crlf: false)
     let mut at = 0u64
     while at < list.len(r.buf) && (eof || list.len(r.buf) >= r.retry) {
+        if r.state.contiguous {
+            let (
+                next,
+                rows,
+            ) = csv.project_plain(
+                r.buf,
+                at,
+                d,
+                r.state.columns[0],
+                list.len(r.state.columns),
+                mut out,
+            )
+            r.state.rows += rows
+            at = next
+            if at == list.len(r.buf) {
+                break
+            }
+        }
         let next = csv.record(r.buf, at, d, eof, mut r.fields)
             ?=> |e| match e {
                 Invalid(pos) => "invalid CSV at byte \(r.offset + pos)",

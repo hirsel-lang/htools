@@ -135,8 +135,8 @@ pub fn json(source: String) -> Result[String, String] {
 }
 
 pub fn get(source: String, path: String) -> Result[String, String] {
-    let doc = parse(source)?
     let parts = keys(path)?
+    let doc = toml.parse_for_key(source, parts[0], toml.limits()) ?=> |e| diagnostic(e)
     let mut node = 0u64
     for key in parts {
         let Some(next) = lookup(doc, node, key) else {

@@ -6,14 +6,14 @@ fn argument(argv: Args, mut i: u64) -> Result[String, String] {
     Ok(string.from(s))
 }
 
-fn open(root: Dir, input: Stdin, label: String) -> Result[std.io.BufferedInput, String] waits {
+fn open(root: Dir, input: Stdin, label: String) -> Result[std.io.Input, String] waits {
     if label == "-" {
-        return Ok(std.io.buffered_input(Stdin(input), 65536))
+        return Ok(Stdin(input))
     }
     let mut path = string.new()
     std.host_path.normalize(mut path, label)
     let file = std.file.open(root, path, Read) ?=> |_| "cannot open \(label)"
-    Ok(std.io.buffered_input(File(take file), 65536))
+    Ok(File(take file))
 }
 
 fn run(argv: Args, input: Stdin, out: Stdout, root: Dir) -> Result[(), String] waits {
@@ -50,7 +50,7 @@ fn run(argv: Args, input: Stdin, out: Stdout, root: Dir) -> Result[(), String] w
     let mut dst = std.io.out(out, 65536)
     let mut buf = string.new()
     awk.begin(mut p, mut buf)?
-    let mut raw: Bytes = list.new()
+    let mut raw: Bytes = list.with_capacity(131072)
     if awk.needs_input(p) {
         loop {
             let label = if i == args.len(argv) {
@@ -61,20 +61,39 @@ fn run(argv: Args, input: Stdin, out: Stdout, root: Dir) -> Result[(), String] w
             let mut src = open(root, input, label)?
             awk.new_file(mut p)
             loop {
-                list.clear(mut raw)
-                if !(std.io.read_until_lf(mut src, mut raw) ?=> |_| "cannot read \(label)") {
+                list.reserve(mut raw, 65536)
+                let n = match src {
+                    File(
+                        mut file,
+                    ) => std.file.read_into(mut file, mut raw) ?=> |_| "cannot read \(label)",
+                    Stdin(stream) => stdin.read(stream, mut raw, Never) ?=> |_| "cannot read stdin",
+                }
+                let size = list.len(raw)
+                let end = if n == 0 {
+                    size
+                } else {
+                    let Some(last) = list.rfind_byte(raw, size - n, size, 10) else {
+                        continue
+                    }
+                    last + 1
+                }
+                if end != 0 {
+                    let Some(lines) = string.view_utf8(list.slice(raw, 0, end)) else {
+                        return Error("invalid UTF-8")
+                    }
+                    let mut at = 0u64
+                    while at < end {
+                        at = awk.records(mut p, lines, at, mut buf)?
+                        if string.byte_len(buf) >= 65536 {
+                            std.io.write(mut dst, buf) ?=> |_| "write failed"
+                            string.clear(mut buf)
+                        }
+                    }
+                }
+                list.copy_within(mut raw, end, 0, size - end)
+                list.truncate(mut raw, size - end)
+                if n == 0 {
                     break
-                }
-                if list.len(raw) != 0 && raw[list.len(raw) - 1] == b'\n' {
-                    let _ = list.pop(mut raw)
-                }
-                let Some(line) = string.view_utf8(raw) else {
-                    return Error("invalid UTF-8")
-                }
-                awk.record(mut p, line, mut buf)?
-                if string.byte_len(buf) >= 65536 {
-                    std.io.write(mut dst, buf) ?=> |_| "write failed"
-                    string.clear(mut buf)
                 }
             }
             if i == args.len(argv) {

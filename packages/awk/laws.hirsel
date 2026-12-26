@@ -117,3 +117,70 @@ fn operand_evaluation_order() {
             == "1 1\n2\n7 8\n",
     )
 }
+
+@test
+fn chunked_reductions_match_record_vm() {
+    let rows: List[
+        String,
+    ] = [
+        "a,1",
+        "b,02",
+        "",
+        "µ, 2.5 ",
+        "d,500x",
+        "missing",
+        "e,",
+        "f,-2e1",
+        "012345678901234567890123456789012345,13",
+        "z,0,x",
+    ]
+    for rule in [
+        "{v+=$2}",
+        "NR>1 {v-=$2}",
+        "NR>1 && $2==2 {v++}",
+        "$2!=2 {--v}",
+        "$2<0 {v++}",
+        "$2<=0 {v++}",
+        "$2>=2 {v+=$2}",
+        "$2>5000 {v++}",
+        "$9==0 {v++}",
+        "{v++}",
+        "{v+=$2; v++}",
+        "$2>0 {v+=$1}",
+        "NR>1 || $2==2 {v++}",
+    ] {
+        let source = "\(rule) END{print v,NR,FNR,NF,$0,$NF}"
+        let expected = run_case(source, ",", rows)
+        for cut in 0u64 .. list.len(rows) + 1 {
+            let mut p = result.unwrap(compile(source))
+            result.unwrap(set(mut p, "FS", ","))
+            let mut out = string.new()
+            result.unwrap(begin(mut p, mut out))
+            let mut chunk = string.new()
+            for i in 0u64 .. list.len(rows) {
+                if i == cut {
+                    let _ = result.unwrap(records(mut p, chunk, 0, mut out))
+                    string.clear(mut chunk)
+                }
+                string.push(mut chunk, rows[i])
+                if i + 1 != list.len(rows) {
+                    string.push(mut chunk, "\n")
+                }
+            }
+            let _ = result.unwrap(records(mut p, chunk, 0, mut out))
+            result.unwrap(finish(mut p, mut out))
+            if out != expected {
+                fail("\(source) at \(cut) produced \(out) instead of \(expected)")
+            }
+        }
+    }
+}
+
+@test
+fn static_columns_preserve_dynamic_and_edited_records() {
+    assert(run_case("{print $1,$2}", ",", ["a,b,c", ",x,y", "one"]) == "a b\n x\none \n")
+    assert(run_case("{print $2,$0}", "[,:]+", ["a,b:c"]) == "b a,b:c\n")
+    assert(run_case("{print $2}", "", ["aµz"]) == "µ\n")
+    assert(run_case("{$1=5;print $0}", ",", ["a,b,c"]) == "5 b c\n")
+    assert(run_case("{print $(1+2)}", ",", ["a,b,c"]) == "c\n")
+}
