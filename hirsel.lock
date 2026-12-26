@@ -43,7 +43,7 @@ pkg_v1.Lock(
                 version: "0.1.0",
                 dir: "packages/diff",
             ),
-            edges: ["std@1"],
+            edges: ["hirsel.ai/snapshot@1", "std@1"],
         )),
         ("hirsel.ai/fswalk@0", LockRow(
             kind: Member(
@@ -72,7 +72,7 @@ pkg_v1.Lock(
                 version: "0.1.0",
                 dir: "packages/highlight",
             ),
-            edges: ["std@1"],
+            edges: ["hirsel.ai/term@1", "std@1"],
         )),
         ("hirsel.ai/html@2", LockRow(
             kind: Published(
@@ -148,6 +148,14 @@ pkg_v1.Lock(
                 dir: "packages/sed",
             ),
             edges: ["hirsel.ai/sd@0", "std@1"],
+        )),
+        ("hirsel.ai/snapshot@1", LockRow(
+            kind: Published(
+                version: "1.0.2",
+                root: "sha256:06285c70da0e7e7d9c38fb0da3fa8bbe662270355a8f9ae3bee4f9ec3c3f2137",
+                source: Git(url: "https://github.com/hirsel-lang/snapshot", rev: "1edc13e95db5758724244f8686d832ddf86d1443"),
+            ),
+            edges: ["std@1"],
         )),
         ("hirsel.ai/sort@0", LockRow(
             kind: Member(

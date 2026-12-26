@@ -15,3 +15,31 @@ fn unified_roundtrip() {
 fn unchanged_is_empty() {
     assert(unified("same\n", "same\n", "a", "b", 3) == "")
 }
+
+@test
+fn labeled_hunks_keep_independent_line_numbers() {
+    let old = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\n"
+    let new = "a\nx\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\n"
+    let expected =
+        "--- old name\n+++ new name\n@@ -1,4 +1,5 @@\n a\n+x\n b\n c\n d\n@@ -9,4 +10,3 @@\n i\n j\n k\n-l\n"
+    assert(unified(old, new, "old name", "new name", 3) == expected)
+    assert(apply(old, expected) == Ok(string.from(new)))
+}
+
+@test
+fn unified_context_boundaries_and_missing_newlines_roundtrip() {
+    let a = "a\n1\n2\n3\n4\n5\n6\nb\n"
+    let b = "A\n1\n2\n3\n4\n5\n6\nB\n"
+    assert(
+        unified(a, b, "A", "B", 3)
+            == "--- A\n+++ B\n@@ -1,8 +1,8 @@\n-a\n+A\n 1\n 2\n 3\n 4\n 5\n 6\n-b\n+B\n",
+    )
+    let cases = ["", "a", "a\n", "-- x\n++ y\n", "a\r\nb", a, b]
+    for old in cases {
+        for new in cases {
+            for n in [0u64, 1u64, 3u64, 10u64] {
+                assert(apply(old, unified(old, new, "x", "y", n)) == Ok(string.from(new)))
+            }
+        }
+    }
+}

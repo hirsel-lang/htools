@@ -49,53 +49,55 @@ fn keyword(word: String, language: String) -> bool {
         || word == "WHERE"
 }
 
-fn emit_word(mut out: String, word: String, language: String, color: bool) {
-    if color && keyword(word, language) {
-        string.push(mut out, "\x1b[34m\(word)\x1b[0m")
-    } else {
-        string.push(mut out, word)
+pub fn use_color(mode: String, terminal: bool) -> bool {
+    let choice: term.color_policy.ColorChoice = match mode {
+        "always" => Always,
+        "auto" => Auto,
+        _ => Never,
     }
+    term.color_policy.resolve_color(choice, terminal, None, None, None)
+}
+
+fn word_byte(c: u8) -> bool {
+    int.is_ascii_alnum(c) || c == b'_'
 }
 
 pub fn render(text: String, language: String, color: bool) -> String {
+    if !color {
+        return plain(text)
+    }
+    let blue = term.Style(fg: Some(Blue), bold: false, dim: false, underline: false)
+    let grey = term.Style(fg: Some(BrightBlack), bold: false, dim: false, underline: false)
     let mut out = string.with_capacity(string.byte_len(text) + 128)
+    let data = string.as_bytes(text)
+    let n = list.len(data)
     let mut at = 0u64
-    let mut word = string.new()
-    while at < string.byte_len(text) {
-        let Some((c, next)) = string.next_scalar(text, at) else {
-            break
-        }
-        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' {
-            string.push_char(mut word, c)
+    let mut start = 0u64
+    while at < n {
+        let lo = at
+        if data[at] == b'/' && at + 1 < n && data[at + 1] == b'/' {
+            at = match list.find_byte(data, at, n, b'\n') {
+                Some(end) => end,
+                None => n,
+            }
+            string.push(mut out, string.slice(text, start, lo))
+            string.push(mut out, term.paint(string.slice(text, lo, at), grey, true))
+            start = at
+        } else if word_byte(data[at]) {
+            while at < n && word_byte(data[at]) {
+                at += 1
+            }
+            let word = string.slice(text, lo, at)
+            if keyword(word, language) {
+                string.push(mut out, string.slice(text, start, lo))
+                string.push(mut out, term.paint(word, blue, true))
+                start = at
+            }
         } else {
-            if string.byte_len(word) > 0 {
-                emit_word(mut out, word, language, color);
-                word = string.new()
-            }
-            if color && c == '/' {
-                let Some((nextc, _)) = string.next_scalar(text, next) else {
-                    string.push_char(mut out, c);
-                    at = next;
-                    continue
-                }
-                if nextc == '/' {
-                    string.push(mut out, "\x1b[90m");
-                    string.push_char(mut out, c)
-                } else {
-                    string.push_char(mut out, c)
-                }
-            } else {
-                string.push_char(mut out, c)
-            }
+            at += 1
         }
-        at = next
     }
-    if string.byte_len(word) > 0 {
-        emit_word(mut out, word, language, color)
-    }
-    if color && string.contains(out, "\x1b[90m") {
-        string.push(mut out, "\x1b[0m")
-    }
+    string.push(mut out, string.slice(text, start, n))
     out
 }
 

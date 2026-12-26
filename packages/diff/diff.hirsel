@@ -29,64 +29,44 @@ fn line_at(xs: List[String], i: u64) -> String {
     string.from(v)
 }
 
-fn common_prefix(a: List[String], b: List[String]) -> u64 {
-    let mut i = 0u64
-    let n = if list.len(a) < list.len(b) {
-        list.len(a)
-    } else {
-        list.len(b)
-    }
-    while i < n && line_at(a, i) == line_at(b, i) {
-        i += 1
-    }
-    i
-}
-
-fn common_suffix(a: List[String], b: List[String], prefix: u64) -> u64 {
-    let mut n = 0u64
-    let al = list.len(a)
-    let bl = list.len(b)
-    while n < al - prefix && n < bl - prefix && line_at(a, al - n - 1) == line_at(b, bl - n - 1) {
-        n += 1
-    }
-    n
-}
-
 pub fn changes(old: String, new: String) -> List[Change] {
     let a = lines(old)
     let b = lines(new)
-    let p = common_prefix(a, b)
-    let s = common_suffix(a, b, p)
-    let mut out: List[Change] = list.new()
-    let mut i = 0u64
-    while i < p {
+    let mut out: List[Change] = []
+    let mut at = 0u64
+    for r in snapshot.diff.edits(string.as_bytes(old), string.as_bytes(new)) {
+        for i in at .. r.lo {
+            list.push(mut out, Keep(line_at(a, i)))
+        }
+        for i in r.lo .. r.hi {
+            list.push(mut out, Delete(line_at(a, i)))
+        }
+        for i in r.begin .. r.end {
+            list.push(mut out, Insert(line_at(b, i)))
+        }
+        at = r.hi
+    }
+    for i in at .. list.len(a) {
         list.push(mut out, Keep(line_at(a, i)))
-        i += 1
-    }
-    i = p
-    while i < list.len(a) - s {
-        list.push(mut out, Delete(line_at(a, i)))
-        i += 1
-    }
-    i = p
-    while i < list.len(b) - s {
-        list.push(mut out, Insert(line_at(b, i)))
-        i += 1
-    }
-    i = list.len(a) - s
-    while i < list.len(a) {
-        list.push(mut out, Keep(line_at(a, i)))
-        i += 1
     }
     out
 }
 
-fn count_field(n: u64, start: u64) -> String {
-    if n == 1 {
-        "\(start)"
-    } else {
-        "\(start),\(n)"
-    }
+pub fn unified_bytes(
+    old: Bytes,
+    new: Bytes,
+    old_label: String,
+    new_label: String,
+    context: u64,
+) -> Bytes {
+    let options = snapshot.diff.Options(
+        context_lines: context,
+        max_hunks: int.U64_MAX,
+        max_bytes: int.U64_MAX,
+        max_edit_distance: int.U64_MAX,
+        normalize_line_endings: false,
+    )
+    result.unwrap(snapshot.diff.unified_labeled(old, new, old_label, new_label, options))
 }
 
 pub fn unified(
@@ -96,82 +76,14 @@ pub fn unified(
     new_label: String,
     context: u64,
 ) -> String {
-    if old == new {
-        return ""
-    }
-    let a = lines(old)
-    let b = lines(new)
-    let p = common_prefix(a, b)
-    let s = common_suffix(a, b, p)
-    let old_start = if p > context {
-        p - context
-    } else {
-        0
-    }
-    let new_start = old_start
-    let old_end = if list.len(a) - s + context < list.len(a) {
-        list.len(a) - s + context
-    } else {
-        list.len(a)
-    }
-    let new_end = if list.len(b) - s + context < list.len(b) {
-        list.len(b) - s + context
-    } else {
-        list.len(b)
-    }
-    let old_count = old_end - old_start
-    let new_count = new_end - new_start
-    let mut out = string.with_capacity(string.byte_len(old) + string.byte_len(new) + 128)
-    string.push(
-        mut out, "--- \(old_label)\n+++ \(new_label)\n@@ -\(count_field(old_count, old_start + 1)) +\(count_field(new_count, new_start + 1)) @@\n",
+    let patch = unified_bytes(
+        string.as_bytes(old),
+        string.as_bytes(new),
+        old_label,
+        new_label,
+        context,
     )
-    let mut i = old_start
-    while i < p && i < old_end {
-        string.push(mut out, " \(line_at(a, i))\n")
-        i += 1
-    }
-    i = p
-    let mut j = p
-    while i < list.len(a) - s || j < list.len(b) - s {
-        if i < list.len(a) - s && j < list.len(b) - s && line_at(a, i) == line_at(b, j) {
-            if i < old_end && j < new_end {
-                string.push(mut out, " \(line_at(a, i))\n")
-            }
-            i += 1
-            j += 1
-        } else if i + 1 < list.len(a) - s
-            && (j >= list.len(b) - s || line_at(a, i + 1) == line_at(b, j)) {
-            if i < old_end {
-                string.push(mut out, "-\(line_at(a, i))\n")
-            }
-            i += 1
-        } else if j + 1 < list.len(b) - s
-            && (i >= list.len(a) - s || line_at(a, i) == line_at(b, j + 1)) {
-            if j < new_end {
-                string.push(mut out, "+\(line_at(b, j))\n")
-            }
-            j += 1
-        } else {
-            if i < list.len(a) - s {
-                if i < old_end {
-                    string.push(mut out, "-\(line_at(a, i))\n")
-                };
-                i += 1
-            }
-            if j < list.len(b) - s {
-                if j < new_end {
-                    string.push(mut out, "+\(line_at(b, j))\n")
-                };
-                j += 1
-            }
-        }
-    }
-    i = list.len(a) - s
-    while i < old_end {
-        string.push(mut out, " \(line_at(a, i))\n")
-        i += 1
-    }
-    out
+    result.unwrap(string.from_utf8(take patch))
 }
 
 pub fn diff(old: String, new: String) -> String {
@@ -226,53 +138,77 @@ pub fn brief(old: String, new: String) -> String {
     }
 }
 
+fn next_line(data: Bytes, at: u64) -> u64 {
+    match list.find_byte(data, at, list.len(data), 10) {
+        Some(i) => i + 1,
+        None => list.len(data),
+    }
+}
+
 pub fn apply(base: String, patch: String) -> Result[String, String] {
-    let source = lines(base)
-    let mut out: List[String] = list.new()
+    let source = string.as_bytes(base)
+    let data = string.as_bytes(patch)
+    let mut out: Bytes = list.with_capacity(list.len(source))
+    let mut line = 0u64
+    let mut cursor = 0u64
     let mut at = 0u64
-    let mut pos = 0u64
-    loop {
-        let Some((raw, next)) = string.next_line(patch, pos) else {
-            break
-        }
-        let line = string.from(raw)
-        pos = next
-        if string.starts_with(line, "--- ")
-            || string.starts_with(line, "+++ ")
-            || string.starts_with(line, "@@ ")
-            || string.starts_with(line, "\\ ") {
+    let mut started = false
+    let marker = b"\\ No newline at end of file\n"
+    while at < list.len(data) {
+        let start = at
+        at = next_line(data, start)
+        if list.starts_with_at(data, start, b"@@ -") {
+            let (n, pos) = int.scan_decimal_u64(data, start + 4, at) ?=> |_| "invalid hunk"
+            let empty = list.starts_with_at(data, pos, b",0 ")
+            let target = if empty {
+                n
+            } else {
+                int.saturating_sub(n, 1)
+            }
+            if target < line {
+                return Error("overlapping hunks")
+            }
+            let copy_start = cursor
+            while line < target {
+                if cursor == list.len(source) {
+                    return Error("hunk beyond source")
+                }
+                cursor = next_line(source, cursor)
+                line += 1
+            }
+            list.append(mut out, list.slice(source, copy_start, cursor))
+            started = true
             continue
         }
-        if string.starts_with(line, " ") {
-            if at >= list.len(source)
-                || line_at(source, at) != string.slice(line, 1, string.byte_len(line)) {
-                return Error("context mismatch")
+        if !started
+            && (
+                list.starts_with_at(data, start, b"--- ")
+                    || list.starts_with_at(data, start, b"+++ ")
+            ) {
+            continue
+        }
+        let prefix = data[start]
+        if prefix != b' ' && prefix != b'+' && prefix != b'-' {
+            return Error("invalid patch line")
+        }
+        let mut end = at
+        if list.starts_with_at(data, at, marker) {
+            end -= 1
+            at += list.len(marker)
+        }
+        let body = list.slice(data, start + 1, end)
+        if prefix != b'+' {
+            let next = next_line(source, cursor)
+            if cursor == next || list.slice(source, cursor, next) != body {
+                return Error("source mismatch")
             }
-            list.push(mut out, line_at(source, at));
-            at += 1
-        } else if string.starts_with(line, "-") {
-            if at >= list.len(source)
-                || line_at(source, at) != string.slice(line, 1, string.byte_len(line)) {
-                return Error("delete mismatch")
-            }
-            at += 1
-        } else if string.starts_with(line, "+") {
-            list.push(mut out, string.from(string.slice(line, 1, string.byte_len(line))))
+            cursor = next
+            line += 1
+        }
+        if prefix != b'-' {
+            list.append(mut out, body)
         }
     }
-    while at < list.len(source) {
-        list.push(mut out, line_at(source, at));
-        at += 1
-    }
-    let mut result = string.new()
-    for i in 0 .. list.len(out) {
-        if i > 0 {
-            string.push(mut result, "\n")
-        }
-        string.push(mut result, line_at(out, i))
-    }
-    if string.ends_with(base, "\n") || string.ends_with(patch, "\n") {
-        string.push(mut result, "\n")
-    }
-    Ok(result)
+    list.append(mut out, list.slice(source, cursor, list.len(source)))
+    Ok(result.unwrap(string.from_utf8(take out)))
 }

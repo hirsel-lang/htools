@@ -5,39 +5,55 @@ pub fn main(
     out: Stdout,
     err: Stderr,
 ) -> Result[(), Exit] waits {
-    if args.len(argv) < 2 {
-        stderr.write_line(err, "usage: hdiff [options] OLD NEW") ?=> |_| Exit(status: 2);
-        return Error(Exit(status: 2))
-    }
-    let Some(left) = args.get(argv, args.len(argv) - 2) else {
-        return Error(Exit(status: 2))
-    }
-    let Some(right) = args.get(argv, args.len(argv) - 1) else {
-        return Error(Exit(status: 2))
-    }
-    let mut a = string.new()
-    let mut b = string.new()
-    std.file.read_string(root, mut a, left) ?=> |_| Exit(status: 2)
-    std.file.read_string(root, mut b, right) ?=> |_| Exit(status: 2)
-    if a == b {
-        return Ok(())
-    }
+    let mut paths: List[String] = []
+    let mut labels: List[String] = []
     let mut context = 3u64
+    let mut options = true
     let mut i = 0u64
     while i < args.len(argv) {
-        let Some(arg) = args.get(argv, i) else {
-            break
-        }
-        if arg == "-U" && i + 1 < args.len(argv) {
-            let Some(n) = args.get(argv, i + 1) else {
-                break
-            }
-            let parsed = std.hex.parse_u64(n) ?=> |_| Exit(status: 2)
-            context = parsed
-            i += 1
-        }
+        let arg = option.unwrap(args.get(argv, i))
         i += 1
+        if !options || !string.starts_with(arg, "-") || arg == "-" {
+            list.push(mut paths, string.from(arg))
+        } else if arg == "--" {
+            options = false
+        } else if arg == "--label" || arg == "-L" || arg == "-U" {
+            let Some(v) = args.get(argv, i) else {
+                return Error(Exit(status: 2))
+            }
+            i += 1
+            if arg == "-U" {
+                context = int.parse(v) ?=> |_| Exit(status: 2)
+            } else {
+                list.push(mut labels, string.from(v))
+            }
+        } else if let Some(label) = string.strip_prefix(arg, "--label=") {
+            list.push(mut labels, string.from(label))
+        } else if let Some(n) = string.strip_prefix(arg, "-U") {
+            context = int.parse(n) ?=> |_| Exit(status: 2)
+        } else if let Some(n) = string.strip_prefix(arg, "--unified=") {
+            context = int.parse(n) ?=> |_| Exit(status: 2)
+        } else if arg != "-u" && arg != "--unified" {
+            return Error(Exit(status: 2))
+        }
     }
-    stdout.write(out, diff.unified(a, b, left, right, context)) ?=> |_| Exit(status: 2)
+    if list.len(paths) != 2 || list.len(labels) > 2 {
+        stderr.write_line(err, "usage: hdiff [-U N] [--label NAME]... OLD NEW")
+            ?=> |_| Exit(status: 2)
+        return Error(Exit(status: 2))
+    }
+    let mut a: Bytes = []
+    let mut b: Bytes = []
+    std.file.read(root, mut a, paths[0]) ?=> |_| Exit(status: 2)
+    std.file.read(root, mut b, paths[1]) ?=> |_| Exit(status: 2)
+    while list.len(labels) < 2 {
+        let at = list.len(labels)
+        list.push(mut labels, string.from(paths[at]))
+    }
+    let patch = diff.unified_bytes(a, b, labels[0], labels[1], context)
+    if list.is_empty(patch) {
+        return Ok(())
+    }
+    stdout.write_bytes(out, patch) ?=> |_| Exit(status: 2)
     Error(Exit(status: 1))
 }
