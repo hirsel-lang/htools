@@ -1,4 +1,81 @@
-fn main() -> u8 {
-    let _ = fswalk.version()
-    0
+pub fn main(
+    argv: Args,
+    out: Stdout,
+    err: Stderr,
+    root: Dir,
+    tasks: Tasks,
+    grant: Cores,
+) -> Result[(), String] waits {
+    let mut paths: List[String] = []
+    let mut summary = false
+    let mut apparent = false
+    let mut unit = 1024u64
+    let mut jobs = 1u64
+    let mut positional = false
+    let mut i = 0u64
+    while let Some(a) = args.get(argv, i) {
+        i += 1
+        if positional || !string.starts_with(a, "-") || a == "-" {
+            list.push(mut paths, string.from(a))
+        } else if a == "--" {
+            positional = true
+        } else if a == "--help" {
+            stdout.write_line(out, "Usage: hdu [-s] [-b|-k|-h] [-j N] [PATH...]")
+                ?=> |_| "cannot write help"
+            return Ok(())
+        } else if a == "-j" {
+            let Some(v) = args.get(argv, i) else {
+                return Error("-j needs a value")
+            }
+            i += 1
+            jobs = int.parse(v) ?=> |_| "invalid thread count"
+            if jobs == 0 {
+                return Error("expected positive thread count")
+            }
+        } else {
+            for b in string.as_bytes(string.slice(a, 1, string.byte_len(a))) {
+                match b {
+                    b's' => {
+                        summary = true
+                    },
+                    b'b' => {
+                        apparent = true
+                        unit = 1
+                    },
+                    b'k' => {
+                        unit = 1024
+                    },
+                    b'h' => {
+                        unit = 0
+                    },
+                    _ => return Error("unknown option \(a)"),
+                }
+            }
+        }
+    }
+    if list.is_empty(paths) {
+        list.push(mut paths, ".")
+    }
+    fswalk.disk_usage(
+        root,
+        tasks,
+        grant,
+        paths,
+        jobs,
+        summary,
+        scoped fn(label: String, u: fswalk.Usage) -> Result[(), String] waits {
+            let n = if apparent {
+                u.apparent
+            } else {
+                u.allocated
+            }
+            let amount = if unit == 0 {
+                fswalk.human(n)
+            } else {
+                "\((n+unit-1)/unit)"
+            }
+            stdout.write_line(out, "\(amount)\t\(label)") ?=> |_| "cannot write results"
+            Ok(())
+        },
+    )
 }

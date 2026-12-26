@@ -1,4 +1,65 @@
 @test
-fn version_present() {
-    assert(version() == "0.1.0")
+fn nested_comments_end_at_the_outer_delimiter() {
+    for lang in ["Rust", "Hirsel", "Swift", "Kotlin"] {
+        for depth in 1u64 .. 9 {
+            let mut input = string.new()
+            string.push_repeat(mut input, "/*\n", depth)
+            string.push(mut input, "// \"text\"\n\n")
+            string.push_repeat(mut input, "*/\n", depth - 1)
+            string.push(mut input, "*/ f() // code")
+            let got = count(lang, string.as_bytes(input))
+            assert(got.code == 1 && got.comments == depth * 2 + 1 && got.blanks == 0)
+        }
+    }
+}
+
+@test
+fn quoted_delimiters_and_mixed_lines() {
+    for lang in ["JavaScript", "C", "C++", "Go", "TypeScript", "Rust", "Hirsel"] {
+        let c = count(
+            lang,
+            b"let a = \"\\\" /*\";\r\n// text\n \r\n/* block */ f();\n\"https://site\"",
+        )
+        assert(c.code == 3 && c.comments == 1 && c.blanks == 1)
+    }
+    assert(count("Rust", b"fn f<'a>() { /*\n*/\n}\n").comments == 1)
+    assert(count("Rust", b"r##\" \"# /*\n// text\n\"##\n// real").comments == 1)
+    assert(count("Python", b"'''text\n# not a comment\n'''\n# end").comments == 1)
+    assert(count("Go", b"x := \x60\n// literal\n\x60\n// end").comments == 1)
+}
+
+@test
+fn language_specific_delimiters_and_line_endings() {
+    for pair in [
+        ("mod.py", "#"),
+        ("a.sh", "#"),
+        ("a.toml", "#"),
+        ("a.yml", "#"),
+        ("a.sql", "--"),
+        ("a.ts", "//"),
+    ] {
+        let lang = option.unwrap(language(pair.0))
+        let text = "\(pair.1) comment\r\n\"\(pair.1)\"\r\n\t\nx"
+        let c = count(lang, string.as_bytes(text))
+        assert(c.code == 2 && c.blanks == 1 && c.comments == 1 && lines(c) == 4)
+    }
+    assert(count("HTML", b"<!--\nhi\n--><b>").comments == 2)
+    assert(count("CSS", b"/* hi */\n#id{}").code == 1)
+    assert(count("JSON", b"{\"#\":\"//\"}\n").code == 1)
+    assert(count("Markdown", b"# Intro\n\nbody").comments == 2)
+    assert(lines(count("Rust", b"")) == 0)
+    assert(lines(count("Rust", b"\n")) == 1)
+}
+
+@test
+fn extension_overrides_select_a_syntax_without_changing_other_files() {
+    let mut overrides: Map[String, String] = map.new()
+    map.insert(mut overrides, "custom", "Example")
+    map.insert(mut overrides, "pyx", "Python")
+    let name = option.unwrap(language_with("src/a.custom", overrides))
+    assert(name == "Example")
+    assert(count(name, b"/* a /* b */\nc */\n// end\n").comments == 3)
+    assert(language_with("file.pyx", overrides) == Some("Python"))
+    assert(language_with("file.rs", overrides) == Some("Rust"))
+    assert(option.is_none(language("file.custom")))
 }

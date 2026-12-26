@@ -1,4 +1,84 @@
+fn fixture(pid: u64, ppid: u64, name: String) -> String {
+    "\(pid) (\(name)) S \(ppid) 5 6 7 -8 9 10 11 12 13 14 15 16 17 18 -19 20 21 22 23552 24 25\n"
+}
+
+fn sample(pid: u64, ppid: u64, name: String) -> Process {
+    option.unwrap(parse_stat(fixture(pid, ppid, name)))
+}
+
 @test
-fn version_present() {
-    assert(version() == "0.1.0")
+fn comm_is_opaque_and_stat_requires_complete_fields() {
+    for name in ["some name", "(left", "right)) ", "a) S 9 (b", "\n", "µ"] {
+        let p = sample(42, 8, name)
+        assert(p.name == name && p.pid == 42 && p.ppid == 8 && p.state == "S")
+        assert(p.ticks == 29 && p.start == 22 && p.threads == 20)
+        assert(p.virtual_kib == 23 && p.rss_kib == 96)
+    }
+    for text in ["", "1 (xx", "1 (a)", "7 (a) S 1", "x (a) S 1", "1 (x) xx 1"] {
+        assert(option.is_none(parse_stat(text)))
+    }
+}
+
+@test
+fn supplemental_fields_are_independent() {
+    let mut p = sample(9, 8, "run")
+    apply_status(mut p, "Uid:\t501 501 501 501\nVmRSS:\t 100 kB\nThreads: 2\nVmSize: -1\n")
+    assert(p.uid == Some(501) && p.rss_kib == 100 && p.threads == 2 && p.virtual_kib == 23)
+    assert(parse_statm("11 3 2 0\n", 4) == Some((44, 12)))
+    assert(option.is_none(parse_statm("1", 4)))
+    assert(parse_cmdline(b"run\x00a b\x00\x00c\x00") == "run a b  c")
+    assert(parse_cmdline(b"") == "")
+}
+
+@test
+fn every_parent_graph_is_a_finite_forest() {
+    for a in 0u64 .. 4 {
+        for b in 0u64 .. 4 {
+            for c in 0u64 .. 4 {
+                let rows: List[
+                    Process,
+                ] = [
+                    sample(1, a, "a"),
+                    sample(2, b, "b"),
+                    sample(3, c, "c"),
+                    sample(4, 99, "orphan"),
+                ]
+                let nodes = tree(rows)
+                let mut seen = list.filled(4, false)
+                let mut stack = list.filled(4, 0u64)
+                let mut depth = 0u64
+                for node in nodes {
+                    assert(!seen[node.index] && node.depth <= depth)
+                    seen[node.index] = true
+                    if node.depth > 0 {
+                        assert(rows[node.index].ppid == stack[node.depth - 1])
+                    }
+                    stack[node.depth] = rows[node.index].pid
+                    depth = node.depth + 1
+                }
+                for visited in seen {
+                    assert(visited)
+                }
+            }
+        }
+    }
+}
+
+@test
+fn primary_keys_then_pid_break_ties() {
+    let mut rows: List[Process] = [sample(3, 0, "z"), sample(1, 0, "a"), sample(2, 0, "a")]
+    rows[0].rss_kib = 100
+    rows[2].cpu_tenths = 42
+    sort(mut rows, Mem)
+    assert(rows[0].pid == 3 && rows[1].pid == 1 && rows[2].pid == 2)
+    sort(mut rows, Cpu)
+    assert(rows[0].pid == 2 && rows[1].pid == 1 && rows[2].pid == 3)
+    sort(mut rows, Name)
+    assert(rows[0].pid == 1 && rows[1].pid == 2 && rows[2].pid == 3)
+    list.reverse(mut rows)
+    sort(mut rows, Pid)
+    assert(rows[0].pid == 1 && rows[1].pid == 2 && rows[2].pid == 3)
+    rows[2].command = "run --flag"
+    let kept = filter(take rows, "FLAG")
+    assert(list.len(kept) == 1 && kept[0].pid == 3)
 }

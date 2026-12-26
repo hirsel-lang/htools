@@ -1,4 +1,127 @@
-fn main() -> u8 {
-    let _ = procfs.version()
-    0
+fn column(mut text: String, value: String, width: u64) {
+    string.push_repeat(mut text, " ", width - order.min(width, string.byte_len(value)))
+    string.push(mut text, value)
+    string.push(mut text, " ")
+}
+
+fn row(mut text: String, p: procfs.Process, depth: u64, json: bool, pairs: bool) {
+    if pairs {
+        column(mut text, "\(p.pid)", 7)
+        string.push_repeat(mut text, " ", 7 - order.min(7u64, string.byte_len("\(p.ppid)")))
+        string.push(mut text, "\(p.ppid)\n")
+        return
+    }
+    let cpu = "\(p.cpu_tenths/10).\(p.cpu_tenths%10)"
+    if json {
+        if string.byte_len(text) > 1 {
+            string.push(mut text, ",")
+        }
+        let uid = if let Some(id) = p.uid {
+            "\(id)"
+        } else {
+            "null"
+        }
+        string.push(
+            mut text, "{\"pid\":\(p.pid),\"ppid\":\(p.ppid),\"name\":\(std.json.quote(p.name)),\"state\":\(std.json.quote(p.state)),\"cpu\":\(cpu),\"rss_kib\":\(p.rss_kib),\"virtual_kib\":\(p.virtual_kib),\"uid\":\(uid),\"threads\":\(p.threads),\"depth\":\(depth),\"command\":\(std.json.quote(p.command))}",
+        )
+        return
+    }
+    column(mut text, "\(p.pid)", 7)
+    column(mut text, "\(p.ppid)", 7)
+    column(mut text, p.state, 1)
+    column(mut text, cpu, 7)
+    column(mut text, "\(p.rss_kib)", 11)
+    string.push_repeat(mut text, "  ", depth)
+    let mut at = 0u64
+    while let Some((c, next)) = string.next_scalar(p.name, at) {
+        let n = char.to_u32(c)
+        string.push_char(
+            mut text,
+            if n < 32 || (n >= 127 && n <= 159) {
+                '?'
+            } else {
+                c
+            },
+        )
+        at = next
+    }
+    string.push(mut text, "\n")
+}
+
+pub fn main(argv: Args, out: Stdout, err: Stderr, root: Dir) -> Result[(), String] waits {
+    let mut json = false
+    let mut tree = false
+    let mut pairs = false
+    let mut by: procfs.Sort = Pid
+    let mut needle = string.new()
+    let mut i = 0u64
+    while let Some(a) = args.get(argv, i) {
+        i += 1
+        match a {
+            "--once" | "-e" => (),
+            "--tree" => {
+                tree = true
+            },
+            "--json" => {
+                json = true
+            },
+            "--help" | "-h" => {
+                stdout.write_line(
+                    out,
+                    "Usage: hps [--once] [--json] [--tree] [--sort pid|mem|cpu|name] [--filter TEXT] [-e -o pid=,ppid=]",
+                )
+                    ?=> |_| "cannot write help"
+                return Ok(())
+            },
+            "--sort" | "--filter" | "-o" => {
+                let Some(v) = args.get(argv, i) else {
+                    return Error("\(a) needs a value")
+                }
+                i += 1
+                if a == "--filter" {
+                    needle = string.from(v)
+                } else if a == "-o" {
+                    if v != "pid=,ppid=" {
+                        return Error("expected pid=,ppid=")
+                    }
+                    pairs = true
+                } else {
+                    by = match v {
+                        "pid" => Pid,
+                        "mem" => Mem,
+                        "cpu" => Cpu,
+                        "name" => Name,
+                        _ => return Error("unknown sort key \(v)"),
+                    }
+                }
+            },
+            _ => return Error("unknown option \(a)"),
+        }
+    }
+    if pairs && json {
+        return Error("choose -o or --json")
+    }
+    let mut rows = procfs.filter(procfs.snapshot(root)?, needle)
+    procfs.sort(mut rows, by)
+    let mut text = if json {
+        "["
+    } else if pairs {
+        ""
+    } else {
+        "    PID    PPID S    CPU%     RSS KiB NAME\n"
+    }
+    if tree {
+        for node in procfs.tree(rows) {
+            row(mut text, rows[node.index], node.depth, json, pairs)
+        }
+    } else {
+        for p in rows {
+            row(mut text, p, 0, json, pairs)
+        }
+    }
+    if json {
+        string.push(mut text, "]\n")
+    }
+    stdout.write(out, text) ?=> |_| "cannot write results"
+    Ok(())
 }

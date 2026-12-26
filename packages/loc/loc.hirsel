@@ -1,3 +1,382 @@
-pub fn version() -> String {
-    "0.1.0"
+pub type Counts: key + cross {
+    files: u64,
+    code: u64,
+    comments: u64,
+    blanks: u64,
+}
+
+pub fn empty() -> Counts {
+    Counts(files: 0, code: 0, comments: 0, blanks: 0)
+}
+
+pub fn lines(c: Counts) -> u64 {
+    c.code + c.comments + c.blanks
+}
+
+pub fn add(mut total: Counts, c: Counts) {
+    total.files += c.files
+    total.code += c.code
+    total.comments += c.comments
+    total.blanks += c.blanks
+}
+
+pub fn language(path: String) -> Option[String] {
+    let name = std.path.name(path)
+    match name {
+        "Makefile" | "GNUmakefile" => return Some("Makefile"),
+        "Dockerfile" => return Some("Dockerfile"),
+        "CMakeLists.txt" => return Some("CMake"),
+        _ => (),
+    }
+    let mut ext = string.from(std.path.extension(name)?)
+    if ext == "C" {
+        return Some("C++")
+    }
+    string.make_ascii_lower(mut ext)
+    Some(
+        match ext {
+            "hirsel" => "Hirsel",
+            "rs" => "Rust",
+            "c" => "C",
+            "h" => "C Header",
+            "cpp" | "cc" | "cxx" => "C++",
+            "hpp" | "hh" | "hxx" => "C++ Header",
+            "go" => "Go",
+            "py" | "pyw" | "pyi" => "Python",
+            "js" | "mjs" | "cjs" => "JavaScript",
+            "jsx" => "JSX",
+            "ts" | "mts" | "cts" => "TypeScript",
+            "tsx" => "TSX",
+            "sh" | "ksh" => "Shell",
+            "bash" => "BASH",
+            "zsh" => "Zsh",
+            "json" | "jsonl" => "JSON",
+            "toml" => "TOML",
+            "yaml" | "yml" => "YAML",
+            "md" | "markdown" => "Markdown",
+            "html" | "htm" => "HTML",
+            "xml" => "XML",
+            "css" => "CSS",
+            "scss" => "Sass",
+            "sql" => "SQL",
+            "java" => "Java",
+            "kt" | "kts" => "Kotlin",
+            "swift" => "Swift",
+            "cs" => "C#",
+            "rb" => "Ruby",
+            "zig" => "Zig",
+            "lua" => "Lua",
+            "cmake" => "CMake",
+            "hs" => "Haskell",
+            _ => return None,
+        },
+    )
+}
+
+pub fn language_with(path: String, overrides: Map[String, String]) -> Option[String] {
+    if let Some(ext) = std.path.extension(path) {
+        if let Some(name) = map.get(overrides, ext) {
+            return Some(clone(name))
+        }
+    }
+    language(path)
+}
+
+type Syntax {
+    line: Bytes,
+    open: Bytes,
+    close: Bytes,
+    nested: bool,
+    backtick: bool,
+    triple: bool,
+    rust: bool,
+    shell: bool,
+    markup: bool,
+}
+
+fn syntax(lang: String) -> Syntax {
+    let (line, open, close) = match lang {
+        "Python"
+            | "Shell"
+            | "BASH"
+            | "Zsh"
+            | "TOML"
+            | "YAML"
+            | "Ruby"
+            | "Makefile"
+            | "Dockerfile"
+            | "CMake" => (b"#", b"", b""),
+        "SQL" => (b"--", b"/*", b"*/"),
+        "CSS" => (b"", b"/*", b"*/"),
+        "HTML" | "XML" => (b"", b"<!--", b"-->"),
+        "JSON" => (b"", b"", b""),
+        "Lua" => (b"--", b"--[[", b"]]"),
+        "Haskell" => (b"--", b"{-", b"-}"),
+        "Zig" => (b"//", b"", b""),
+        _ => (b"//", b"/*", b"*/"),
+    }
+    Syntax(
+        line: take line,
+        open: take open,
+        close: take close,
+        nested: match lang {
+            "C"
+                | "C++"
+                | "C Header"
+                | "C++ Header"
+                | "Java"
+                | "Go"
+                | "C#"
+                | "JavaScript"
+                | "JSX"
+                | "TypeScript"
+                | "TSX"
+                | "CSS"
+                | "Sass"
+                | "HTML"
+                | "XML"
+                | "Lua" => false,
+            _ => true
+        },
+        backtick: match lang {
+            "Go" | "JavaScript" | "TypeScript" | "JSX" | "TSX" | "SQL" => true,
+            _ => false
+        },
+        triple: match lang {
+            "Python" | "TOML" | "Kotlin" | "Java" | "Swift" => true,
+            _ => false
+        },
+        rust: lang == "Rust",
+        shell: lang == "Shell" || lang == "BASH" || lang == "Zsh",
+        markup: lang == "HTML" || lang == "XML",
+    )
+}
+
+type State {
+    blocks: u64,
+    quote: u8,
+    triple: bool,
+    raw: bool,
+    hashes: u64,
+    tag: bool
+}
+
+fn starts(b: Bytes, i: u64, token: Bytes) -> bool noalloc {
+    let n = list.len(token)
+    n > 0 && b[i] == token[0] && list.len(b) - i >= n && list.slice(b, i, i + n) == token
+}
+
+fn space(b: u8) -> bool noalloc {
+    b == 32 || (b >= 9 && b <= 13)
+}
+
+fn three(b: Bytes, i: u64) -> bool noalloc {
+    i + 2 < list.len(b) && b[i] == b[i + 1] && b[i] == b[i + 2]
+}
+
+fn scan(s: Syntax, mut state: State, b: Bytes, mut totals: Counts) {
+    let mut i = 0u64
+    let mut code = state.quote != 0
+    let mut comment = state.blocks > 0
+    let n = list.len(b)
+    while i < n {
+        let c = b[i]
+        if state.blocks > 0 {
+            if starts(b, i, s.close) {
+                state.blocks -= 1
+                i += list.len(s.close)
+            } else if s.nested && starts(b, i, s.open) {
+                state.blocks += 1
+                i += list.len(s.open)
+            } else {
+                i += 1
+            }
+            continue
+        }
+        if state.quote != 0 {
+            if c == b'\\' && !state.raw && !(s.shell && state.quote == 39) {
+                i += 2
+                continue
+            }
+            if c == state.quote && (!state.triple || three(b, i)) {
+                let mut end = i + 1
+                while end < n && end - i <= state.hashes && b[end] == b'#' {
+                    end += 1
+                }
+                if end - i - 1 == state.hashes {
+                    state.quote = 0
+                    state.hashes = 0
+                    state.raw = false
+                    i = if state.triple {
+                        end + 2
+                    } else {
+                        end
+                    }
+                    state.triple = false
+                    continue
+                }
+            }
+            i += 1
+            continue
+        }
+        if space(c) {
+            i += 1
+            continue
+        }
+        if starts(b, i, s.open) {
+            state.blocks = 1
+            comment = true
+            i += list.len(s.open)
+            continue
+        }
+        if starts(b, i, s.line) && (!s.shell || i == 0 || space(b[i - 1]) || b[i - 1] == b';') {
+            comment = true
+            break
+        }
+        code = true
+        if s.markup {
+            if c == b'<' {
+                state.tag = true
+            }
+            if c == b'>' {
+                state.tag = false
+            }
+            if !state.tag {
+                i += 1
+                continue
+            }
+        }
+        if s.rust && c == b'r' {
+            let mut j = i + 1
+            while j < n && b[j] == b'#' {
+                j += 1
+            }
+            if j < n && b[j] == 34 {
+                state.raw = true
+                state.quote = 34
+                state.hashes = j - i - 1
+                i = j + 1
+                continue
+            }
+        }
+        if c == 34 || c == 39 || (s.backtick && c == 96) {
+            if s.rust && c == 39 && !(i + 2 < n && (b[i + 2] == 39 || b[i + 1] == b'\\')) {
+                i += 1
+                continue
+            }
+            state.quote = c
+            state.triple = s.triple && three(b, i)
+            if state.triple {
+                i += 2
+            }
+        }
+        i += 1
+    }
+    if code {
+        totals.code += 1
+    } else if comment {
+        totals.comments += 1
+    } else {
+        totals.blanks += 1
+    }
+}
+
+pub fn count(lang: String, data: Bytes) -> Counts {
+    let mut totals = empty()
+    totals.files = 1
+    let s = syntax(lang)
+    let mut state = State(blocks: 0, quote: 0, triple: false, raw: false, hashes: 0, tag: false)
+    let mut at = 0u64
+    let n = list.len(data)
+    if list.starts_with(data, b"\xef\xbb\xbf") {
+        at = 3
+    }
+    while at < n {
+        let end = option.unwrap_or(list.find_byte(data, at, n, 10), n)
+        let line = list.slice(data, at, end)
+        if lang == "Markdown" {
+            let mut blank = true
+            for b in line {
+                if !space(b) {
+                    blank = false
+                    break
+                }
+            }
+            if blank {
+                totals.blanks += 1
+            } else {
+                totals.comments += 1
+            }
+        } else {
+            scan(s, mut state, line, mut totals)
+        }
+        at = end + 1
+    }
+    totals
+}
+
+fn batch(take root: Dir, take lang: String, take paths: String) -> Result[Counts, String] waits {
+    let mut total = empty()
+    let mut at = 0u64
+    let mut data: Bytes = []
+    while let Some(end) = string.find(paths, at, "\x00") {
+        let path = string.slice(paths, at, end)
+        list.clear(mut data)
+        std.file.read(root, mut data, path) ?=> |_| "cannot read /\(path)"
+        if list.find_byte(data, 0, order.min(8192u64, list.len(data)), 0) == None {
+            add(mut total, count(lang, data))
+        }
+        at = end + 1
+    }
+    Ok(total)
+}
+
+pub fn count_files(
+    root: Dir,
+    tasks: Tasks,
+    grant: Cores,
+    lang: String,
+    paths: List[String],
+    jobs: u64,
+) -> Result[Counts, String] waits {
+    let width = order.max(
+        1u64,
+        order.min(list.len(paths), order.min(jobs, 1u64 + int.widen(cores.available(grant)))),
+    )
+    let mut total = empty()
+    let mut work: List[Task[Result[Counts, String]]] = []
+    for i in 0u64 .. width {
+        let mut group = string.new()
+        let mut j = i
+        while j < list.len(paths) {
+            string.push(mut group, paths[j])
+            string.push(mut group, "\x00")
+            j += width
+        }
+        if i + 1 < width {
+            match task.try_spawn_unit_on(
+                tasks,
+                grant,
+                bytes 67108864,
+                root,
+                clone(lang),
+                take group,
+                batch,
+            ) {
+                Ok(take h) => {
+                    list.push(mut work, take h)
+                    continue
+                },
+                Error((_, (_, _, take rest))) => {
+                    group = take rest
+                },
+            }
+        }
+        add(mut total, batch(root, clone(lang), take group)?)
+    }
+    while let Some(take h) = list.pop(mut work) {
+        let part = task.join(take h) ?=> |_| "line counting worker failed"
+        add(mut total, part?)
+    }
+    Ok(total)
 }

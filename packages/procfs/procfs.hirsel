@@ -1,3 +1,276 @@
-pub fn version() -> String {
-    "0.1.0"
+pub type Process {
+    pid: u64,
+    ppid: u64,
+    name: String,
+    state: String,
+    ticks: u64,
+    start: u64,
+    cpu_tenths: u64,
+    rss_kib: u64,
+    virtual_kib: u64,
+    threads: u64,
+    uid: Option[u64],
+    command: String,
+}
+
+fn number(text: String) -> Option[u64] {
+    result.ok(int.parse(text))
+}
+
+pub fn parse_stat(text: String) -> Option[Process] {
+    let (id, body) = string.split_once(text, " (")?
+    let pid = number(id)?
+    let mut end = string.byte_len(body)
+    while end > 0 && string.as_bytes(body)[end - 1] != b')' {
+        end -= 1
+    }
+    if end == 0 || end == string.byte_len(body) || string.as_bytes(body)[end] != 32 {
+        return None
+    }
+    let fields = string.split_words(
+        string.slice(body, end, string.byte_len(body)),
+        char.is_ascii_whitespace,
+    )
+    let state = string.piece(fields, 0)?
+    if string.byte_len(state) != 1 {
+        return None
+    }
+    let user = number(string.piece(fields, 11)?)?
+    let system = number(string.piece(fields, 12)?)?
+    Some(Process(
+        pid,
+        ppid: number(string.piece(fields, 1)?)?,
+        name: string.from(string.slice(body, 0, end - 1)),
+        state: string.from(state),
+        ticks: int.checked_add(user, system)?,
+        start: number(string.piece(fields, 19)?)?,
+        cpu_tenths: 0,
+        rss_kib: int.checked_mul(number(string.piece(fields, 21)?)?, 4u64)?,
+        virtual_kib: number(string.piece(fields, 20)?)? / 1024,
+        threads: number(string.piece(fields, 17)?)?,
+        uid: None,
+        command: "",
+    ))
+}
+
+pub fn parse_statm(text: String, page_kib: u64) -> Option[(u64, u64)] {
+    let fields = string.split_words(text, char.is_ascii_whitespace)
+    let size = number(string.piece(fields, 0)?)?
+    let rss = number(string.piece(fields, 1)?)?
+    Some((int.checked_mul(size, page_kib)?, int.checked_mul(rss, page_kib)?))
+}
+
+pub fn apply_status(mut p: Process, text: String) {
+    let mut at = 0u64
+    while let Some((line, next)) = string.next_line(text, at) {
+        at = next
+        let Some((key, value)) = string.split_once(line, ":") else {
+            continue
+        }
+        match key {
+            "Uid" | "VmRSS" | "VmSize" | "Threads" => {
+                let Some((word, _)) = string.next_word(value, 0, char.is_ascii_whitespace) else {
+                    continue
+                }
+                let Some(n) = number(word) else {
+                    continue
+                }
+                match key {
+                    "Uid" => {
+                        p.uid = Some(n)
+                    },
+                    "VmRSS" => {
+                        p.rss_kib = n
+                    },
+                    "VmSize" => {
+                        p.virtual_kib = n
+                    },
+                    _ => {
+                        p.threads = n
+                    },
+                }
+            },
+            _ => (),
+        }
+    }
+}
+
+pub fn parse_cmdline(data: Bytes) -> String {
+    let mut end = list.len(data)
+    if end > 0 && data[end - 1] == 0 {
+        end -= 1
+    }
+    let mut text = string.new()
+    let mut at = 0u64
+    while let Some(i) = list.find_byte(data, at, end, 0) {
+        string.append_utf8_lossy(mut text, list.slice(data, at, i))
+        string.push(mut text, " ")
+        at = i + 1
+    }
+    string.append_utf8_lossy(mut text, list.slice(data, at, end))
+    take text
+}
+
+fn read(root: Dir, path: String) -> Option[String] waits {
+    let mut data: Bytes = []
+    let Ok(()) = std.file.read_bounded(root, mut data, path, 65536) else {
+        return None
+    }
+    Some(string.lossy_utf8(data))
+}
+
+fn uptime(root: Dir) -> u64 waits {
+    if let Some(text) = read(root, "uptime") {
+        if let Some((whole, part)) = string.split_once(text, ".") {
+            if let Some(n) = number(whole) {
+                let fraction = string.as_bytes(part)
+                if list.len(fraction) >= 2
+                    && fraction[0] >= 48
+                    && fraction[0] <= 57
+                    && fraction[1] >= 48
+                    && fraction[1] <= 57 {
+                    return int.saturating_add(
+                        int.saturating_mul(n, 100),
+                        int.widen(fraction[0] - 48) * 10 + int.widen(fraction[1] - 48),
+                    )
+                }
+            }
+        }
+    }
+    0
+}
+
+pub fn process(root: Dir, pid: u64, now: u64) -> Option[Process] waits {
+    let mut p = parse_stat(read(root, "\(pid)/stat")?)?
+    if p.pid != pid {
+        return None
+    }
+    if now > p.start {
+        p.cpu_tenths = int.saturating_mul(p.ticks, 1000) / (now - p.start)
+    }
+    if let Some(text) = read(root, "\(pid)/statm") {
+        if let Some((size, rss)) = parse_statm(text, 4) {
+            p.rss_kib = rss
+            p.virtual_kib = size
+        }
+    }
+    if let Some(text) = read(root, "\(pid)/status") {
+        apply_status(mut p, text)
+    }
+    let mut data: Bytes = []
+    if let Ok(()) = std.file.read_bounded(root, mut data, "\(pid)/cmdline", 2097152) {
+        p.command = parse_cmdline(data)
+    }
+    Some(take p)
+}
+
+pub fn snapshot(root: Dir) -> Result[List[Process], String] waits {
+    let mut entries: List[std.dir.Entry] = []
+    std.dir.list(root, mut entries, None) ?=> |_| "cannot list procfs"
+    let now = uptime(root)
+    let mut rows: List[Process] = []
+    for e in entries {
+        let Some(pid) = number(e.name) else {
+            continue
+        }
+        if let Some(take p) = process(root, pid, now) {
+            list.push(mut rows, take p)
+        }
+    }
+    Ok(take rows)
+}
+
+pub fn filter(take rows: List[Process], text: String) -> List[Process] {
+    if text == "" {
+        return take rows
+    }
+    let mut needle = clone(text)
+    string.make_ascii_lower(mut needle)
+    let mut input = take rows
+    let mut kept: List[Process] = []
+    while let Some(take p) = list.pop(mut input) {
+        let mut hay = "\(p.name) \(p.command)"
+        string.make_ascii_lower(mut hay)
+        if string.contains(hay, needle) || text == "\(p.pid)" {
+            list.push(mut kept, take p)
+        }
+    }
+    list.reverse(mut kept)
+    take kept
+}
+
+pub type Sort: key = Pid | Cpu | Mem | Name
+
+pub fn sort(mut rows: List[Process], by: Sort) {
+    list.sort(
+        mut rows,
+        scoped fn(a: Process, b: Process) -> Order {
+            match by {
+                Mem if a.rss_kib != b.rss_kib => order.compare(b.rss_kib, a.rss_kib),
+                Cpu if a.cpu_tenths != b.cpu_tenths => order.compare(b.cpu_tenths, a.cpu_tenths),
+                Name if a.name != b.name => order.compare(a.name, b.name),
+                _ => order.compare(a.pid, b.pid),
+            }
+        },
+    )
+}
+
+pub type Node {
+    index: u64,
+    depth: u64
+}
+
+pub fn tree(rows: List[Process]) -> List[Node] {
+    let n = list.len(rows)
+    let mut indices: Map[u64, u64] = map.new()
+    for i in 0u64 .. n {
+        map.insert(mut indices, rows[i].pid, i)
+    }
+    let mut first = list.filled(n + 1, n)
+    let mut next = list.filled(n, n)
+    let mut parent = list.filled(n, n)
+    let mut i = n
+    while i > 0 {
+        i -= 1
+        let p = map.get_or(indices, rows[i].ppid, n)
+        parent[i] = p
+        next[i] = first[p]
+        first[p] = i
+    }
+    let mut seen = list.filled(n, false)
+    let mut active = list.filled(n, false)
+    let mut result: List[Node] = []
+    let mut stack: List[Node] = []
+    for seed in 0u64 .. n + 1 {
+        let mut root = first[n]
+        if seed > 0 {
+            root = seed - 1
+            if seen[root] {
+                continue
+            }
+            while root != n && !active[root] {
+                active[root] = true
+                root = parent[root]
+            }
+        }
+        if root == n {
+            continue
+        }
+        list.push(mut stack, Node(index: root, depth: 0))
+        while let Some(node) = list.pop(mut stack) {
+            let at = node.index
+            if next[at] != n && (seed == 0 || node.depth > 0) {
+                list.push(mut stack, Node(index: next[at], depth: node.depth))
+            }
+            if seen[at] {
+                continue
+            }
+            seen[at] = true
+            list.push(mut result, node)
+            if first[at] != n {
+                list.push(mut stack, Node(index: first[at], depth: node.depth + 1))
+            }
+        }
+    }
+    take result
 }

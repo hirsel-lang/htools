@@ -42,12 +42,20 @@ pkg_v1.Lock(
                 version: "0.1.0",
                 dir: "packages/fswalk",
             ),
-            edges: ["std@1"],
+            edges: ["hirsel.ai/glob@1", "hirsel.ai/regex@2", "std@1"],
         )),
         ("hirsel.ai/fuzzy@0", LockRow(
             kind: Member(
                 version: "0.1.0",
                 dir: "packages/fuzzy",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/glob@1", LockRow(
+            kind: Published(
+                version: "1.0.1",
+                root: "sha256:087c480f0db341a1362ab5fbc925dbbf67e4ee68ac6eb9a06906e581a461d2ca",
+                source: Git(url: "https://github.com/hirsel-lang/glob", rev: "a47d67af91fa1347b8020dc67ab7ee18ab750602"),
             ),
             edges: ["std@1"],
         )),
@@ -95,6 +103,14 @@ pkg_v1.Lock(
             ),
             edges: ["std@1"],
         )),
+        ("hirsel.ai/regex@2", LockRow(
+            kind: Published(
+                version: "2.7.0",
+                root: "sha256:3babbabc033729c1861789f9bcc7a15044a24d65f0f0215254726450ec001f24",
+                source: Git(url: "https://github.com/hirsel-lang/regex", rev: "a2ef7eedc4d67ef5625da37c842a13c580ec8d8b"),
+            ),
+            edges: ["hirsel.ai/unicode@1", "std@1"],
+        )),
         ("hirsel.ai/sd@0", LockRow(
             kind: Member(
                 version: "0.1.0",
@@ -138,6 +154,14 @@ pkg_v1.Lock(
                 dir: "packages/toml_ops",
             ),
             edges: ["hirsel.ai/toml@1", "std@1"],
+        )),
+        ("hirsel.ai/unicode@1", LockRow(
+            kind: Published(
+                version: "1.2.0",
+                root: "sha256:d6633a243c2e4e1f909a27902e908cdf4dc73d8e8ab1a3ba8d0a6813e933c188",
+                source: Via("hirsel.ai/regex@2"),
+            ),
+            edges: ["std@1"],
         )),
         ("hirsel.ai/wc@0", LockRow(
             kind: Member(
@@ -207,7 +231,7 @@ pkg_v1.Lock(
                 version: "0.1.0",
                 dir: "tools/hloc",
             ),
-            edges: ["hirsel.ai/loc@0", "std@1"],
+            edges: ["hirsel.ai/fswalk@0", "hirsel.ai/loc@0", "std@1"],
         )),
         ("local/hmd@0", LockRow(
             kind: Member(
