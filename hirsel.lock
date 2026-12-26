@@ -50,7 +50,7 @@ pkg_v1.Lock(
                 version: "0.1.0",
                 dir: "packages/fswalk",
             ),
-            edges: ["hirsel.ai/glob@1", "hirsel.ai/regex@2", "std@1"],
+            edges: ["hirsel.ai/glob@1", "hirsel.ai/regex@2", "hirsel.ai/scan_files@1", "std@1"],
         )),
         ("hirsel.ai/fuzzy@0", LockRow(
             kind: Member(
@@ -118,6 +118,22 @@ pkg_v1.Lock(
                 source: Git(url: "https://github.com/hirsel-lang/regex", rev: "a2ef7eedc4d67ef5625da37c842a13c580ec8d8b"),
             ),
             edges: ["hirsel.ai/unicode@1", "std@1"],
+        )),
+        ("hirsel.ai/scan@1", LockRow(
+            kind: Published(
+                version: "1.0.0",
+                root: "sha256:5182a86dd6ce10bf491e072e124dc830c5043c7611237d7b6247d8a7bb9cdeae",
+                source: Via("hirsel.ai/scan_files@1"),
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/scan_files@1", LockRow(
+            kind: Published(
+                version: "1.0.0",
+                root: "sha256:14c7218b3d5bd0acbd6aab8c28252e942bc6a5b2f02a3891ab665be47d80f911",
+                source: Git(url: "https://github.com/hirsel-lang/formats", rev: "128df8d9ea3f1c18620c4d8b0513673a14ab49e3", dir: Some("packages/scan_files")),
+            ),
+            edges: ["hirsel.ai/scan@1", "std@1"],
         )),
         ("hirsel.ai/sd@0", LockRow(
             kind: Member(
@@ -239,7 +255,7 @@ pkg_v1.Lock(
                 version: "0.1.0",
                 dir: "tools/hloc",
             ),
-            edges: ["hirsel.ai/fswalk@0", "hirsel.ai/loc@0", "std@1"],
+            edges: ["hirsel.ai/fswalk@0", "hirsel.ai/loc@0", "hirsel.ai/term@1", "std@1"],
         )),
         ("local/hmd@0", LockRow(
             kind: Member(

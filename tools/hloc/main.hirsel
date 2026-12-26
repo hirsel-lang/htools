@@ -9,12 +9,11 @@ fn render(mut text: String, name: String, c: loc.Counts, json: bool) {
         return
     }
     string.push(mut text, " ")
-    string.push(mut text, name)
-    string.push_repeat(mut text, " ", 14 - order.min(14u64, string.byte_len(name)))
+    string.push(mut text, term.wrap.pad_visible_right(name, 14))
     for value in [c.files, loc.lines(c), c.code, c.comments, c.blanks] {
         let digits = "\(value)"
-        string.push_repeat(mut text, " ", 13 - order.min(12u64, string.byte_len(digits)))
-        string.push(mut text, digits)
+        string.push(mut text, " ")
+        string.push(mut text, term.wrap.pad_visible_left(digits, 12))
     }
     string.push(mut text, "\n")
 }

@@ -25,6 +25,19 @@ pkg_v1.Package(
             ),
         ),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
+        (
+            "term",
+            Published(
+                package: "hirsel.ai/term",
+                major: 1,
+                root: "sha256:ec7d3fccd1ca936f7e6bb3f4723d84e1a8218df5943adc986a9bf1ae19e0d513",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/term",
+                    rev: "3d6011c09d8b16df681527265cf466ec97f96a19",
+                ),
+                authority: [],
+            ),
+        ),
     ],
     program: Some(Program(
         grants: Some([

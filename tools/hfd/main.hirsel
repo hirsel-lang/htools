@@ -77,7 +77,7 @@ pub fn main(
     if implicit {
         list.push(mut paths, ".")
     }
-    let mut buf = string.new()
+    let mut buf = string.with_capacity(65536)
     fswalk.walk(
         root,
         tasks,

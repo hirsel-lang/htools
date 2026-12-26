@@ -1,4 +1,4 @@
-pub type FileKind: key + send + cross = Directory | File | Symlink | Other
+pub type FileKind = scan_files.FileKind
 
 fn convert(k: Kind) -> FileKind {
     match k {
@@ -102,41 +102,6 @@ pub fn matches(c: Filter, mut matcher: Matcher, name: String, kind: FileKind, de
     }
 }
 
-type Item: plain + cross {
-    end: u64,
-    kind: FileKind,
-    size: u64,
-    inode: u64
-}
-
-fn listing(
-    take root: Dir,
-    take path: String,
-    take measure: bool,
-) -> Result[(String, List[Item]), String] waits {
-    let mut entries: List[std.dir.Entry] = []
-    let at = if path == "" {
-        None
-    } else {
-        Some(clone(path))
-    }
-    std.dir.list(root, mut entries, at) ?=> |_| "cannot list /\(path)"
-    let mut names = string.new()
-    let mut rows: List[Item] = list.with_capacity(list.len(entries))
-    while let Some(take e) = list.pop(mut entries) {
-        let (size, inode) = if measure {
-            let meta = std.dir.stat(root, child(path, e.name))
-                ?=> |_| "cannot stat /\(path)/\(e.name)"
-            (meta.size, meta.inode)
-        } else {
-            (0u64, 0u64)
-        }
-        string.push(mut names, e.name)
-        list.push(mut rows, Item(end: string.byte_len(names), kind: convert(e.kind), size, inode))
-    }
-    Ok((take names, take rows))
-}
-
 type Layer {
     offset: u64,
     rules: glob.gitignore.Gitignore,
@@ -227,8 +192,6 @@ pub type Entry {
     depth: u64
 }
 
-type Batch = Result[(String, List[Item]), String]
-
 fn traverse(
     root: Dir,
     tasks: Tasks,
@@ -240,7 +203,7 @@ fn traverse(
 ) -> Result[(), String] waits {
     let mut matcher = compile(c)?
     let mut seen: std.set.Set[u64] = std.set.new()
-    let width = order.max(1u64, order.min(c.jobs, 1u64 + int.widen(cores.available(grant))))
+    let mut pins = 128u64
     for label in paths {
         if label == "" {
             return Error("empty path")
@@ -269,72 +232,77 @@ fn traverse(
         let mut dirs: List[
             Folder,
         ] = [Folder(path: take path, label: clone(label), parent: 0, depth: 0, layer: None, total)]
-        let mut start = 0u64
-        while start < list.len(dirs) && c.max_depth > 0 {
-            let end = order.min(list.len(dirs), start + width)
-            let mut work: List[Task[Batch]] = []
-            for i in start + 1 .. end {
-                let Ok(
-                    take handle,
-                ) = task.try_spawn_unit_on(
-                    tasks,
-                    grant,
-                    bytes 33554432,
-                    root,
-                    clone(dirs[i].path),
-                    measure,
-                    listing,
-                ) else {
-                    break
-                }
-                list.push(mut work, take handle)
-            }
-            list.reverse(mut work)
-            for i in start .. end {
-                let rows = if i != start && !list.is_empty(work) {
-                    let handle = option.unwrap(list.pop(mut work))
-                    task.join(take handle) ?=> |_| "directory worker failed"
-                } else {
-                    listing(root, clone(dirs[i].path), measure)
-                }
-                let (names, entries) = rows?
+        if c.max_depth == 0 {
+            continue
+        }
+        scan_files.walk_tree(
+            root,
+            tasks,
+            grant,
+            c.jobs,
+            if measure {
+                Measure(pins)
+            } else {
+                Names
+            },
+            mut dirs,
+            scoped fn(folder: Folder) -> String {
+                clone(folder.path)
+            },
+            scoped fn(
+                mut queue: List[Folder],
+                i: u64,
+                batch: scan_files.Listing,
+            ) -> Result[(), String] waits {
                 let mut at = 0u64
                 let layer = if c.ignore {
-                    rules(root, dirs[i].path, names, mut layers, dirs[i].layer)
+                    rules(root, queue[i].path, batch.names, mut layers, queue[i].layer)
                 } else {
                     None
                 }
-                let depth = dirs[i].depth + 1
-                for e in entries {
-                    let name = string.slice(names, at, e.end)
+                let depth = queue[i].depth + 1
+                let mut children: List[Folder] = []
+                let mut entry = Entry(
+                    path: child(queue[i].path, ""),
+                    label: child(queue[i].label, ""),
+                    kind: File,
+                    depth,
+                )
+                let path_end = string.byte_len(entry.path)
+                let label_end = string.byte_len(entry.label)
+                for e in batch.entries {
+                    let start = at
                     at = e.end
-                    if !visible(c, name, depth) {
-                        continue
-                    }
                     let directory = e.kind == Directory
-                    let full = child(dirs[i].path, name)
-                    if ignored(layers, layer, full, directory) {
-                        continue
-                    }
                     if measure && !directory {
                         if first_link(mut seen, e.inode) {
-                            add(mut dirs[i].total, usage(e.kind, e.size))
+                            add(mut queue[i].total, usage(e.kind, e.size))
                         }
                         continue
                     }
-                    let display = child(dirs[i].label, name)
-                    if !measure && matches(c, mut matcher, name, e.kind, depth) {
-                        emit(
-                            Entry(path: clone(full), label: clone(display), kind: e.kind, depth),
-                            usage(e.kind, e.size),
-                        )?
+                    let name = string.slice(batch.names, start, at)
+                    let descend = directory && depth < c.max_depth && visible(c, name, depth)
+                    let selected = !measure && matches(c, mut matcher, name, e.kind, depth)
+                    if !selected && !descend {
+                        continue
                     }
-                    if directory && depth < c.max_depth {
+                    string.truncate(mut entry.path, path_end)
+                    string.push(mut entry.path, name)
+                    if ignored(layers, layer, entry.path, directory) {
+                        continue
+                    }
+                    string.truncate(mut entry.label, label_end)
+                    string.push(mut entry.label, name)
+                    entry.kind = e.kind
+                    if selected {
+                        emit(entry, usage(e.kind, e.size))?
+                    }
+                    if descend {
                         list.push(
-                            mut dirs,
+                            mut children,
                             Folder(
-                                path: take full,
-                                label: take display,
+                                path: clone(entry.path),
+                                label: clone(entry.label),
                                 parent: i,
                                 depth,
                                 layer,
@@ -343,9 +311,21 @@ fn traverse(
                         )
                     }
                 }
-            }
-            start = end
-        }
+                if measure {
+                    list.sort(
+                        mut children,
+                        scoped fn(a: Folder, b: Folder) -> Order {
+                            order.compare(a.path, b.path)
+                        },
+                    )
+                }
+                while let Some(take folder) = list.pop(mut children) {
+                    list.push(mut queue, take folder)
+                }
+                Ok(())
+            },
+        )?
+        pins = int.saturating_sub(pins, list.len(dirs))
         if measure {
             while let Some(take d) = list.pop(mut dirs) {
                 if d.depth > 0 {

@@ -63,3 +63,22 @@ fn extension_overrides_select_a_syntax_without_changing_other_files() {
     assert(language_with("file.rs", overrides) == Some("Rust"))
     assert(option.is_none(language("file.custom")))
 }
+
+@test
+fn byte_masks_carry_line_and_delimiter_state_across_every_alignment() {
+    for padding in 0u64 .. 64 {
+        let mut prefix = string.new()
+        string.push_repeat(mut prefix, " ", padding)
+        for sample in [
+            ("Rust", "/* open\n\nend */ x\n\t\r\n// end\nfn f() {}", 2u64, 3u64, 1u64),
+            ("Python", "\"\"\"open\n# inside\n\"\"\"\n# end\n  \n\n", 3u64, 1u64, 2u64),
+            ("HTML", "<a\n title=\">\">\n<!--\nx-->\n\n", 2u64, 2u64, 1u64),
+            ("Markdown", "# x\n\n\r\n\t\ntext", 0u64, 2u64, 3u64),
+            ("JavaScript", "let x = 1\n\n // x\n\"/*\"\n  \n  ", 2u64, 1u64, 3u64),
+        ] {
+            let text = "\(prefix)\(sample.1)"
+            let got = count(sample.0, string.as_bytes(text))
+            assert(got == Counts(files: 1, code: sample.2, comments: sample.3, blanks: sample.4))
+        }
+    }
+}

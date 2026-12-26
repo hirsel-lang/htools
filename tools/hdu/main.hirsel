@@ -56,7 +56,8 @@ pub fn main(
     if list.is_empty(paths) {
         list.push(mut paths, ".")
     }
-    fswalk.disk_usage(
+    let mut buf = string.new()
+    let result = fswalk.disk_usage(
         root,
         tasks,
         grant,
@@ -74,8 +75,22 @@ pub fn main(
             } else {
                 "\((n+unit-1)/unit)"
             }
-            stdout.write_line(out, "\(amount)\t\(label)") ?=> |_| "cannot write results"
+            string.push(mut buf, amount)
+            string.push(mut buf, "\t")
+            string.push(mut buf, label)
+            string.push(mut buf, "\n")
+            if string.byte_len(buf) >= 65536 {
+                if let Error(_) = stdout.write(out, buf) {
+                    string.truncate(mut buf, 0)
+                    return Error("cannot write results")
+                }
+                string.truncate(mut buf, 0)
+            }
             Ok(())
         },
     )
+    if !string.is_empty(buf) {
+        stdout.write(out, buf) ?=> |_| "cannot write results"
+    }
+    result
 }
