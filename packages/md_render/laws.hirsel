@@ -1,3 +1,4 @@
-fn law_version_present() {
-    assert version() == "0.1.0"
+@test
+fn version_present() {
+    assert(version() == "0.1.0")
 }
