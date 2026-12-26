@@ -8,163 +8,44 @@ pub fn version() -> String {
     "0.2.0"
 }
 
-fn lower(c: char) -> char {
-    if c >= 'A' && c <= 'Z' {
-        let Some(x) = char.from_u32(char.to_u32(c) + 32) else {
-            return c
-        };
-        x
-    } else {
-        c
-    }
-}
-
-fn boundary(text: String, at: u64) -> bool {
-    if at == 0 {
-        return true
-    }
-    let Some((prev, _)) = string.next_scalar(text, at - 1) else {
-        return true
-    }
-    prev == ' ' || prev == '_' || prev == '-' || prev == '/' || prev == '.'
-}
-
 pub fn subsequence(query: String, text: String, ignore_case: bool) -> bool {
-    let mut q = 0u64
-    let mut t = 0u64
-    while let Some((qc, qn)) = string.next_scalar(query, q) {
-        let want = if ignore_case {
-            lower(qc)
-        } else {
-            qc
-        }
-        let mut found = false
-        while let Some((tc, tn)) = string.next_scalar(text, t) {
-            t = tn
-            let got = if ignore_case {
-                lower(tc)
-            } else {
-                tc
-            }
-            if got == want {
-                found = true;
-                break
-            }
-        }
-        if !found {
-            return false
-        }
-        q = qn
-    }
-    true
+    strsim.subsequence(strsim.fuzzy_pattern(query, ignore_case), text)
 }
 
 pub fn score(query: String, text: String, ignore_case: bool) -> Option[i64] {
-    if query == "" {
-        return Some(0)
+    strsim.fuzzy_score(strsim.fuzzy_pattern(query, ignore_case), text)
+}
+
+fn find(pattern: strsim.FuzzyPattern, text: String) -> Option[Match] {
+    let Some(take found) = strsim.fuzzy_match(pattern, text) else {
+        return None
     }
-    let mut q = 0u64
-    let mut t = 0u64
-    let mut points = 0i64
-    let mut previous = 0u64
-    while let Some((qc, qn)) = string.next_scalar(query, q) {
-        let want = if ignore_case {
-            lower(qc)
-        } else {
-            qc
-        }
-        let mut found = false
-        while let Some((tc, tn)) = string.next_scalar(text, t) {
-            let at = t
-            t = tn
-            let got = if ignore_case {
-                lower(tc)
-            } else {
-                tc
-            }
-            if got == want {
-                points += 10
-                if at == previous {
-                    points += 12
-                }
-                if boundary(text, at) {
-                    points += 8
-                }
-                if qc == tc {
-                    points += 2
-                }
-                previous = tn
-                found = true
-                break
-            }
-        }
-        if !found {
-            return None
-        }
-        q = qn
-    }
-    Some(points - (int.narrow(string.byte_len(text)) / 8))
+    let strsim.FuzzyMatch(score, positions: take positions) = take found
+    Some(Match(text: string.from(text), score, positions: take positions))
 }
 
 pub fn fuzzy_match(query: String, text: String, ignore_case: bool) -> Option[Match] {
-    let Some(points) = score(query, text, ignore_case) else {
-        return None
-    }
-    let mut positions: List[u64] = list.new()
-    let mut q = 0u64
-    let mut t = 0u64
-    while let Some((qc, qn)) = string.next_scalar(query, q) {
-        let want = if ignore_case {
-            lower(qc)
-        } else {
-            qc
-        }
-        while let Some((tc, tn)) = string.next_scalar(text, t) {
-            let at = t
-            t = tn
-            if (
-                if ignore_case {
-                    lower(tc)
-                } else {
-                    tc
-                }
-            )
-                == want {
-                list.push(mut positions, at)
-                break
-            }
-        }
-        q = qn
-    }
-    Some(Match(text: string.from(text), score: points, positions: positions))
+    find(strsim.fuzzy_pattern(query, ignore_case), text)
 }
 
 pub fn filter(query: String, input: String, ignore_case: bool, limit: u64) -> List[Match] {
-    let mut out: List[Match] = list.new()
+    let pattern = strsim.fuzzy_pattern(query, ignore_case)
+    let mut out: List[Match] = []
     let mut at = 0u64
     while let Some((line, next)) = string.next_line(input, at) {
-        let text = string.from(line)
-        if let Some(found) = fuzzy_match(query, text, ignore_case) {
+        if let Some(take found) = find(pattern, line) {
             list.push(mut out, take found)
         }
         at = next
     }
-    list.sort(
+    list.sort_stable(
         mut out,
         scoped fn(a: Match, b: Match) -> Order {
-            if a.score > b.score {
-                Greater
-            } else if a.score < b.score {
-                Less
-            } else {
-                Equal
-            }
+            order.compare(b.score, a.score)
         },
     )
-    if limit > 0 && list.len(out) > limit {
-        while list.len(out) > limit {
-            let _ = list.remove(mut out, list.len(out) - 1)
-        }
+    if limit > 0 {
+        list.truncate(mut out, limit)
     }
     out
 }

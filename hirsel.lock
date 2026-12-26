@@ -57,7 +57,7 @@ pkg_v1.Lock(
                 version: "0.1.0",
                 dir: "packages/fuzzy",
             ),
-            edges: ["std@1"],
+            edges: ["hirsel.ai/strsim@1", "std@1"],
         )),
         ("hirsel.ai/glob@1", LockRow(
             kind: Published(
@@ -161,6 +161,14 @@ pkg_v1.Lock(
             kind: Member(
                 version: "0.1.0",
                 dir: "packages/sort",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/strsim@1", LockRow(
+            kind: Published(
+                version: "1.0.0",
+                root: "sha256:967325a5ac225b0571bb3bb47fdbb3be44d0a843e8979f57d5a2a0a3af41d3c4",
+                source: Git(url: "https://github.com/hirsel-lang/strsim", rev: "647b0dc7574408aff2bcd28192df59912690bc8f"),
             ),
             edges: ["std@1"],
         )),
