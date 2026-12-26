@@ -1,0 +1,8 @@
+module main
+
+import toml_ops
+
+pub fn main() -> Int {
+    let _ = toml_ops.version()
+    0
+}

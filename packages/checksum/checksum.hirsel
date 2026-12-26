@@ -1,0 +1,5 @@
+module checksum
+
+pub fn version() -> Str {
+    "0.1.0"
+}

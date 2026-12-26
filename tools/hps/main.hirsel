@@ -1,0 +1,8 @@
+module main
+
+import procfs
+
+pub fn main() -> Int {
+    let _ = procfs.version()
+    0
+}

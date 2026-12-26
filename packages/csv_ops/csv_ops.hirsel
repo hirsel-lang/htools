@@ -1,0 +1,5 @@
+module csv_ops
+
+pub fn version() -> Str {
+    "0.1.0"
+}

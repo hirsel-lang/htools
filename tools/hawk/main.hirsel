@@ -1,0 +1,8 @@
+module main
+
+import awk
+
+pub fn main() -> Int {
+    let _ = awk.version()
+    0
+}

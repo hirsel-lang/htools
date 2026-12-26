@@ -1,0 +1,8 @@
+module main
+
+import fuzzy
+
+pub fn main() -> Int {
+    let _ = fuzzy.version()
+    0
+}

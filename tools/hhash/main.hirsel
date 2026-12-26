@@ -1,0 +1,8 @@
+module main
+
+import checksum
+
+pub fn main() -> Int {
+    let _ = checksum.version()
+    0
+}

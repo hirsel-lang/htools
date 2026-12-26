@@ -1,0 +1,5 @@
+module highlight
+
+pub fn version() -> Str {
+    "0.1.0"
+}

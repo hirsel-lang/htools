@@ -1,0 +1,12 @@
+pkg_v1.Package(
+    name: "local/hmd",
+    version: "0.1.0",
+    min_hirsel: "0.6.0",
+    description: Some("Markdown HTML5/ANSI CLI backed by hirsel.ai/md_render and hirsel.ai/markdown."),
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [
+        ("md_render", Path(package: "hirsel.ai/md_render", major: 0, path: "../../packages/md_render", authority: [])),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+    ],
+)

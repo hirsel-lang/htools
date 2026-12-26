@@ -1,0 +1,12 @@
+pkg_v1.Package(
+    name: "local/hsed",
+    version: "0.1.0",
+    min_hirsel: "0.6.0",
+    description: Some("POSIX/GNU sed CLI backed by hirsel.ai/sed."),
+    charge: ChargeV1,
+    sources: [("main.hirsel", "main")],
+    dependencies: [
+        ("sed", Path(package: "hirsel.ai/sed", major: 0, path: "../../packages/sed", authority: [])),
+        ("std", Toolchain(package: "std", major: 1, authority: [])),
+    ],
+)

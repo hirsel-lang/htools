@@ -1,0 +1,8 @@
+module main
+
+import highlight
+
+pub fn main() -> Int {
+    let _ = highlight.version()
+    0
+}

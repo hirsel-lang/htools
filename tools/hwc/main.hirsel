@@ -1,0 +1,8 @@
+module main
+
+import wc
+
+pub fn main() -> Int {
+    let _ = wc.version()
+    0
+}

@@ -1,0 +1,8 @@
+module main
+
+import loc
+
+pub fn main() -> Int {
+    let _ = loc.version()
+    0
+}

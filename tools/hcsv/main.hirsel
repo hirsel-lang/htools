@@ -1,0 +1,8 @@
+module main
+
+import csv_ops
+
+pub fn main() -> Int {
+    let _ = csv_ops.version()
+    0
+}

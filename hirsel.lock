@@ -1,0 +1,226 @@
+// hirsel.lock: written by hirsel; do not edit.
+pkg_v1.Lock(
+    packages: [
+        ("hirsel.ai/awk@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "packages/awk",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/checksum@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "packages/checksum",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/csv_ops@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "packages/csv_ops",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/diff@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "packages/diff",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/fswalk@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "packages/fswalk",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/fuzzy@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "packages/fuzzy",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/highlight@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "packages/highlight",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/loc@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "packages/loc",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/md_render@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "packages/md_render",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/procfs@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "packages/procfs",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/sd@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "packages/sd",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/sed@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "packages/sed",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/sort@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "packages/sort",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/toml_ops@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "packages/toml_ops",
+            ),
+            edges: ["std@1"],
+        )),
+        ("hirsel.ai/wc@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "packages/wc",
+            ),
+            edges: ["std@1"],
+        )),
+        ("local/hawk@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "tools/hawk",
+            ),
+            edges: ["hirsel.ai/awk@0", "std@1"],
+        )),
+        ("local/hbat@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "tools/hbat",
+            ),
+            edges: ["hirsel.ai/highlight@0", "std@1"],
+        )),
+        ("local/hcsv@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "tools/hcsv",
+            ),
+            edges: ["hirsel.ai/csv_ops@0", "std@1"],
+        )),
+        ("local/hdiff@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "tools/hdiff",
+            ),
+            edges: ["hirsel.ai/diff@0", "std@1"],
+        )),
+        ("local/hdu@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "tools/hdu",
+            ),
+            edges: ["hirsel.ai/fswalk@0", "std@1"],
+        )),
+        ("local/hfd@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "tools/hfd",
+            ),
+            edges: ["hirsel.ai/fswalk@0", "std@1"],
+        )),
+        ("local/hfzf@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "tools/hfzf",
+            ),
+            edges: ["hirsel.ai/fuzzy@0", "std@1"],
+        )),
+        ("local/hhash@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "tools/hhash",
+            ),
+            edges: ["hirsel.ai/checksum@0", "std@1"],
+        )),
+        ("local/hloc@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "tools/hloc",
+            ),
+            edges: ["hirsel.ai/loc@0", "std@1"],
+        )),
+        ("local/hmd@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "tools/hmd",
+            ),
+            edges: ["hirsel.ai/md_render@0", "std@1"],
+        )),
+        ("local/hps@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "tools/hps",
+            ),
+            edges: ["hirsel.ai/procfs@0", "std@1"],
+        )),
+        ("local/hsd@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "tools/hsd",
+            ),
+            edges: ["hirsel.ai/sd@0", "std@1"],
+        )),
+        ("local/hsed@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "tools/hsed",
+            ),
+            edges: ["hirsel.ai/sed@0", "std@1"],
+        )),
+        ("local/hsort@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "tools/hsort",
+            ),
+            edges: ["hirsel.ai/sort@0", "std@1"],
+        )),
+        ("local/htoml@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "tools/htoml",
+            ),
+            edges: ["hirsel.ai/toml_ops@0", "std@1"],
+        )),
+        ("local/hwc@0", LockRow(
+            kind: Member(
+                version: "0.1.0",
+                dir: "tools/hwc",
+            ),
+            edges: ["hirsel.ai/wc@0", "std@1"],
+        )),
+        ("std@1", LockRow(
+            kind: Toolchain,
+            edges: [],
+        )),
+    ],
+)

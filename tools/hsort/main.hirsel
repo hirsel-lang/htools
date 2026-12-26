@@ -1,0 +1,8 @@
+module main
+
+import sort
+
+pub fn main() -> Int {
+    let _ = sort.version()
+    0
+}

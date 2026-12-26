@@ -1,0 +1,5 @@
+module md_render
+
+pub fn version() -> Str {
+    "0.1.0"
+}

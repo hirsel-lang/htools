@@ -1,0 +1,8 @@
+module main
+
+import diff
+
+pub fn main() -> Int {
+    let _ = diff.version()
+    0
+}

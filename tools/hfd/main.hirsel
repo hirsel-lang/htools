@@ -1,0 +1,8 @@
+module main
+
+import fswalk
+
+pub fn main() -> Int {
+    let _ = fswalk.version()
+    0
+}

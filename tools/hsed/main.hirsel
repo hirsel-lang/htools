@@ -1,0 +1,8 @@
+module main
+
+import sed
+
+pub fn main() -> Int {
+    let _ = sed.version()
+    0
+}
