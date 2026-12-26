@@ -1,8 +1,4 @@
-module main
-
-import sd
-
-pub fn main() -> Int {
+fn main() -> u8 {
     let _ = sd.version()
     0
 }

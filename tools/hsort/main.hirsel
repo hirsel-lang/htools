@@ -1,8 +1,4 @@
-module main
-
-import sort
-
-pub fn main() -> Int {
+fn main() -> u8 {
     let _ = sort.version()
     0
 }

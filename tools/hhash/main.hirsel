@@ -1,8 +1,4 @@
-module main
-
-import checksum
-
-pub fn main() -> Int {
+fn main() -> u8 {
     let _ = checksum.version()
     0
 }

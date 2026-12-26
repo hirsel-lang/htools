@@ -1,8 +1,4 @@
-module main
-
-import diff
-
-pub fn main() -> Int {
+fn main() -> u8 {
     let _ = diff.version()
     0
 }

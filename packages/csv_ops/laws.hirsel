@@ -1,7 +1,3 @@
-module csv_ops
-
-import std.testing
-
-test "version_present" {
-    testing.assert_eq_str(version(), "0.1.0")
+law version_present() {
+    assert(version() == "0.1.0")
 }

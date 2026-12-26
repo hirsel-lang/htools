@@ -1,8 +1,4 @@
-module main
-
-import csv_ops
-
-pub fn main() -> Int {
+fn main() -> u8 {
     let _ = csv_ops.version()
     0
 }

@@ -1,5 +1,3 @@
-module toml_ops
-
-pub fn version() -> Str {
+pub fn version() -> String {
     "0.1.0"
 }

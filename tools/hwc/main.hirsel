@@ -1,8 +1,4 @@
-module main
-
-import wc
-
-pub fn main() -> Int {
+fn main() -> u8 {
     let _ = wc.version()
     0
 }

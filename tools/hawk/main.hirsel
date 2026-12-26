@@ -1,8 +1,4 @@
-module main
-
-import awk
-
-pub fn main() -> Int {
+fn main() -> u8 {
     let _ = awk.version()
     0
 }

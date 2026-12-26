@@ -1,8 +1,4 @@
-module main
-
-import md_render
-
-pub fn main() -> Int {
+fn main() -> u8 {
     let _ = md_render.version()
     0
 }

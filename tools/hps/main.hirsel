@@ -1,8 +1,4 @@
-module main
-
-import procfs
-
-pub fn main() -> Int {
+fn main() -> u8 {
     let _ = procfs.version()
     0
 }
