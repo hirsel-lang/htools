@@ -9,4 +9,19 @@ pkg_v1.Package(
         ("sd", Path(package: "hirsel.ai/sd", major: 0, path: "../../packages/sd", authority: [])),
         ("std", Toolchain(package: "std", major: 1, authority: [])),
     ],
+    program: Some(Program(
+        grants: Some([
+            Args,
+            Stdin,
+            Stdout,
+            Stderr,
+            Random,
+            DirView(
+                path: ".",
+                read_only: false,
+                rights: [ClassifyExecutable, ReadPosixMetadata, SetMode, CreateExecutable],
+            ),
+        ]),
+    )),
+    build: Some(Build(root_limit: Some(1073741824))),
 )

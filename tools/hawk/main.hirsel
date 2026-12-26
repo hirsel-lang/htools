@@ -1,4 +1,103 @@
-fn main() -> u8 {
-    let _ = awk.version()
-    0
+fn argument(argv: Args, mut i: u64) -> Result[String, String] {
+    let Some(s) = args.get(argv, i) else {
+        return Error("missing argument")
+    }
+    i += 1
+    Ok(string.from(s))
+}
+
+fn open(root: Dir, input: Stdin, label: String) -> Result[std.io.BufferedInput, String] waits {
+    if label == "-" {
+        return Ok(std.io.buffered_input(Stdin(input), 65536))
+    }
+    let mut path = string.new()
+    std.host_path.normalize(mut path, label)
+    let file = std.file.open(root, path, Read) ?=> |_| "cannot open \(label)"
+    Ok(std.io.buffered_input(File(take file), 65536))
+}
+
+fn run(argv: Args, input: Stdin, out: Stdout, root: Dir) -> Result[(), String] waits {
+    let mut vars: List[(String, String)] = list.new()
+    let mut i = 0u64
+    while let Some(flag) = args.get(argv, i) {
+        if flag == "--" {
+            i += 1
+            break
+        }
+        if !string.starts_with(flag, "-F") && !string.starts_with(flag, "-v") {
+            break
+        }
+        i += 1
+        let text = if string.byte_len(flag) == 2 {
+            argument(argv, mut i)?
+        } else {
+            string.from(string.slice(flag, 2, string.byte_len(flag)))
+        }
+        if string.starts_with(flag, "-F") {
+            list.push(mut vars, ("FS", awk.unescape(text)))
+        } else {
+            let Some((name, s)) = string.split_once(text, "=") else {
+                return Error("expected -v NAME=VALUE")
+            }
+            list.push(mut vars, (string.from(name), awk.unescape(s)))
+        }
+    }
+    let script = argument(argv, mut i)?
+    let mut p = awk.compile(script)?
+    for (name, s) in vars {
+        awk.set(mut p, name, s)?
+    }
+    let mut dst = std.io.out(out, 65536)
+    let mut buf = string.new()
+    awk.begin(mut p, mut buf)?
+    let mut raw: Bytes = list.new()
+    if awk.needs_input(p) {
+        loop {
+            let label = if i == args.len(argv) {
+                "-"
+            } else {
+                argument(argv, mut i)?
+            }
+            let mut src = open(root, input, label)?
+            awk.new_file(mut p)
+            loop {
+                list.clear(mut raw)
+                if !(std.io.read_until_lf(mut src, mut raw) ?=> |_| "cannot read \(label)") {
+                    break
+                }
+                if list.len(raw) != 0 && raw[list.len(raw) - 1] == b'\n' {
+                    let _ = list.pop(mut raw)
+                }
+                let Some(line) = string.view_utf8(raw) else {
+                    return Error("invalid UTF-8")
+                }
+                awk.record(mut p, line, mut buf)?
+                if string.byte_len(buf) >= 65536 {
+                    std.io.write(mut dst, buf) ?=> |_| "write failed"
+                    string.clear(mut buf)
+                }
+            }
+            if i == args.len(argv) {
+                break
+            }
+        }
+    }
+    awk.finish(mut p, mut buf)?
+    std.io.write(mut dst, buf) ?=> |_| "write failed"
+    std.io.flush(mut dst) ?=> |_| "write failed"
+    Ok(())
+}
+
+pub fn main(
+    argv: Args,
+    input: Stdin,
+    out: Stdout,
+    err: Stderr,
+    root: Dir,
+) -> Result[(), Exit] waits {
+    if let Error(e) = run(argv, input, out, root) {
+        let _ = stderr.write_line(err, "hawk: \(e)")
+        return Error(Exit(status: 2))
+    }
+    Ok(())
 }

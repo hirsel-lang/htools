@@ -6,7 +6,7 @@ pkg_v1.Lock(
                 version: "0.1.0",
                 dir: "packages/awk",
             ),
-            edges: ["std@1"],
+            edges: ["hirsel.ai/sd@0", "std@1"],
         )),
         ("hirsel.ai/blake3@1", LockRow(
             kind: Published(
@@ -124,14 +124,14 @@ pkg_v1.Lock(
                 version: "0.1.0",
                 dir: "packages/sd",
             ),
-            edges: ["std@1"],
+            edges: ["hirsel.ai/regex@2", "std@1"],
         )),
         ("hirsel.ai/sed@0", LockRow(
             kind: Member(
                 version: "0.1.0",
                 dir: "packages/sed",
             ),
-            edges: ["std@1"],
+            edges: ["hirsel.ai/sd@0", "std@1"],
         )),
         ("hirsel.ai/sort@0", LockRow(
             kind: Member(
