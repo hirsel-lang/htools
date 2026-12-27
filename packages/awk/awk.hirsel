@@ -99,16 +99,36 @@ fn split_fields(s: String, mut sep: Separator, mut fields: List[Span], limit: u6
     let mut i = 0u64
     match sep {
         Whitespace => {
-            while i < size && list.len(fields) < limit {
-                while i < size && space(b[i]) {
-                    i += 1
-                }
-                let lo = i
-                while i < size && !space(b[i]) {
-                    i += 1
-                }
-                if i > lo {
-                    list.push(mut fields, Span(lo, hi: i))
+            if i < size {
+                if size > 1024 {
+                    while i < size && list.len(fields) < limit {
+                        while i < size && space(b[i]) {
+                            i += 1
+                        }
+                        let lo = i
+                        while i < size && b[i] > b' ' {
+                            i += 1
+                        }
+                        while i < size && !space(b[i]) {
+                            i += 1
+                        }
+                        if i > lo {
+                            list.push(mut fields, Span(lo, hi: i))
+                        }
+                    }
+                } else {
+                    while i < size && list.len(fields) < limit {
+                        while i < size && space(b[i]) {
+                            i += 1
+                        }
+                        let lo = i
+                        while i < size && !space(b[i]) {
+                            i += 1
+                        }
+                        if i > lo {
+                            list.push(mut fields, Span(lo, hi: i))
+                        }
+                    }
                 }
             }
         },

@@ -205,6 +205,55 @@ fn numeric_operand(code: List[Op], next: u64, end: u64) -> bool {
     }
 }
 
+fn increment_cell(mut a: Map[String, Value], take key: String, up: bool, post: bool) -> Value {
+    let x = map.update_or_insert(
+        mut a,
+        take key,
+        Numeric(0.0),
+        scoped fn(mut old: Value) -> f64 {
+            let before = numeric(old)
+            let after = if up {
+                before + 1.0
+            } else {
+                before - 1.0
+            }
+            old = Numeric(after)
+            if post {
+                before
+            } else {
+                after
+            }
+        },
+    )
+    Numeric(x)
+}
+
+fn assign_cell(
+    mut a: Map[String, Value],
+    key: String,
+    b: Binary,
+    rhs: Value,
+) -> Result[Value, String] {
+    let updated = map.update(
+        mut a,
+        key,
+        scoped fn(mut old: Value) -> Result[Value, String] {
+            let x = compute(b, old, rhs)?
+            old = clone(x)
+            Ok(take x)
+        },
+    )
+    match take updated {
+        Some(Ok(take x)) => Ok(take x),
+        Some(Error(e)) => Error(e),
+        None => {
+            let x = compute(b, Missing, rhs)?
+            map.insert(mut a, string.from(key), clone(x))
+            Ok(take x)
+        },
+    }
+}
+
 fn execute(
     code: List[Op],
     rules: List[Rule],
@@ -245,34 +294,61 @@ fn execute(
                 },
                 Inc(up, post) => {
                     let dest = pop(mut v)
-                    let before = numeric(value(mut v, dest))
-                    let after = if up {
-                        before + 1.0
-                    } else {
-                        before - 1.0
-                    }
-                    assign(mut v, dest, Numeric(after))?
-                    push(
-                        mut v,
-                        Numeric(
-                            if post {
-                                before
+                    match take dest {
+                        Cell(i, key) => {
+                            push(mut v, increment_cell(mut v.arrays[i], take key, up, post))
+                        },
+                        other => {
+                            let before = numeric(value(mut v, other))
+                            let after = if up {
+                                before + 1.0
                             } else {
-                                after
-                            },
-                        ),
-                    )
+                                before - 1.0
+                            }
+                            assign(mut v, other, Numeric(after))?
+                            push(
+                                mut v,
+                                Numeric(
+                                    if post {
+                                        before
+                                    } else {
+                                        after
+                                    },
+                                ),
+                            )
+                        },
+                    }
                 },
                 Assign(operation) => {
                     let rhs = evaluate(mut v)
                     let dest = pop(mut v)
-                    let x = if let Some(b) = operation {
-                        compute(b, value(mut v, dest), rhs)?
+                    if let Some(b) = operation {
+                        match take dest {
+                            Cell(i, key) => {
+                                push(mut v, assign_cell(mut v.arrays[i], key, b, rhs)?)
+                            },
+                            Variable(i) => {
+                                if i > ORS {
+                                    let x = compute(b, clone(v.vars[i]), rhs)?
+                                    v.vars[i] = clone(x)
+                                    push(mut v, take x)
+                                } else {
+                                    let x = compute(b, value(mut v, Variable(i)), rhs)?
+                                    assign(mut v, Variable(i), clone(x))?
+                                    push(mut v, take x)
+                                }
+                            },
+                            other => {
+                                let x = compute(b, value(mut v, other), rhs)?
+                                assign(mut v, other, clone(x))?
+                                push(mut v, take x)
+                            },
+                        }
                     } else {
-                        take rhs
+                        let x = take rhs
+                        assign(mut v, dest, clone(x))?
+                        push(mut v, take x)
                     }
-                    assign(mut v, dest, clone(x))?
-                    push(mut v, take x)
                 },
                 BinaryOp(b) => {
                     let x = binary_eval(mut v, b)?
