@@ -209,7 +209,7 @@ pub fn sort(mut rows: List[Process], by: Sort) {
                 Mem if a.rss_kib != b.rss_kib => order.compare(b.rss_kib, a.rss_kib),
                 Cpu if a.cpu_tenths != b.cpu_tenths => order.compare(b.cpu_tenths, a.cpu_tenths),
                 Name if a.name != b.name => order.compare(a.name, b.name),
-                _ => order.compare(a.pid, b.pid),
+                Pid | Cpu | Mem | Name => order.compare(a.pid, b.pid),
             }
         },
     )

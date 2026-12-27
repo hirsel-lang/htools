@@ -56,7 +56,18 @@ fn styled(parent: term.Style, kind: markdown.Kind) -> term.Style {
             st.fg = Some(Blue)
             st.underline = true
         },
-        _ => {},
+        Document
+            | Paragraph
+            | ListBlock(_, _, _)
+            | Item
+            | HtmlBlock(_)
+            | ThematicBreak
+            | Text(_)
+            | SoftBreak
+            | HardBreak
+            | HtmlInline(_)
+            | Image(_, _)
+            | Wikilink(_, _) => {},
     }
     st
 }
@@ -65,7 +76,24 @@ fn children(tree: markdown.Tree, node: u64, parent: term.Style, mut out: String)
     let mut i = tree.nodes[node].first
     let mut number = match tree.nodes[node].kind {
         ListBlock(_, start, _) => start,
-        _ => 0u64,
+        Document
+            | Paragraph
+            | Heading(_, _)
+            | BlockQuote
+            | Item
+            | CodeBlock(_, _)
+            | HtmlBlock(_)
+            | ThematicBreak
+            | Text(_)
+            | SoftBreak
+            | HardBreak
+            | Code(_)
+            | HtmlInline(_)
+            | Emphasis
+            | Strong
+            | Link(_, _)
+            | Image(_, _)
+            | Wikilink(_, _) => 0u64,
     }
     while i != 0 {
         let n = tree.nodes[i]
@@ -86,7 +114,21 @@ fn children(tree: markdown.Tree, node: u64, parent: term.Style, mut out: String)
                 }
             },
             CodeBlock(_, _) => line(mut out),
-            _ => {},
+            Document
+                | Paragraph
+                | ListBlock(_, _, _)
+                | HtmlBlock(_)
+                | ThematicBreak
+                | Text(_)
+                | SoftBreak
+                | HardBreak
+                | Code(_)
+                | HtmlInline(_)
+                | Emphasis
+                | Strong
+                | Link(_, _)
+                | Image(_, _)
+                | Wikilink(_, _) => {},
         }
         if st != parent {
             let _ = term.push_sgr(mut out, st)
@@ -98,7 +140,19 @@ fn children(tree: markdown.Tree, node: u64, parent: term.Style, mut out: String)
             ThematicBreak => string.push(mut out, "───\n"),
             SoftBreak => string.push(mut out, " "),
             HardBreak => string.push(mut out, "\n"),
-            _ => {},
+            Document
+                | Paragraph
+                | Heading(_, _)
+                | BlockQuote
+                | ListBlock(_, _, _)
+                | Item
+                | HtmlBlock(_)
+                | HtmlInline(_)
+                | Emphasis
+                | Strong
+                | Link(_, _)
+                | Image(_, _)
+                | Wikilink(_, _) => {},
         }
         if n.first != 0 {
             children(tree, i, st, mut out)
@@ -120,7 +174,20 @@ fn children(tree: markdown.Tree, node: u64, parent: term.Style, mut out: String)
             Heading(_, _) => line(mut out),
             Item => line(mut out),
             BlockQuote => line(mut out),
-            _ => {},
+            Document
+                | ListBlock(_, _, _)
+                | CodeBlock(_, _)
+                | HtmlBlock(_)
+                | ThematicBreak
+                | Text(_)
+                | SoftBreak
+                | HardBreak
+                | Code(_)
+                | HtmlInline(_)
+                | Emphasis
+                | Strong
+                | Image(_, _)
+                | Wikilink(_, _) => {},
         }
         i = n.next
     }

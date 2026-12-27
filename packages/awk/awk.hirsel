@@ -223,7 +223,7 @@ fn assign(mut v: Machine, dest: Operand, take x: Value) -> Result[(), String] {
                 display(x),
             )
         },
-        _ => return Error("expected an assignable expression"),
+        Immediate(_) | Regex(_) => return Error("expected an assignable expression"),
     }
     Ok(())
 }
@@ -252,7 +252,7 @@ fn evaluate(mut v: Machine) -> Value {
     let x = pop(mut v)
     match x {
         Immediate(take a) => take a,
-        _ => value(mut v, x)
+        Variable(_) | Cell(_, _) | ColumnRef(_) | Regex(_) => value(mut v, x)
     }
 }
 

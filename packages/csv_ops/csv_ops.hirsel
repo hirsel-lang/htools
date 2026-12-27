@@ -80,7 +80,7 @@ pub fn stream(take opts: Options) -> Result[Stream, String] {
             }
             needle = numeric(val)
         },
-        _ => {},
+        Count | Headers | Index | Select(_) | Slice(_, _) | Stats(_) | Json => {},
     }
     let state = State(
         opts: take opts,
@@ -165,7 +165,7 @@ fn prepare(
             }
             s.names = list.with_capacity(list.len(fields))
         },
-        _ => {},
+        Headers | Select(_) | Filter(_, _, _) | Stats(_) => {},
     }
     for i in 0u64 .. list.len(fields) {
         if s.opts.headers {
@@ -209,7 +209,7 @@ fn prepare(
             }
         },
         Json => prepare_json_keys(mut s.names)?,
-        _ => {},
+        Count | Index | Slice(_, _) | Format(_) => {},
     }
     Ok(())
 }
@@ -424,7 +424,7 @@ fn finish(s: State, mut out: String) {
                 csv.end(mut w, mut out)
             }
         },
-        _ => {},
+        Headers | Index | Select(_) | Filter(_, _, _) | Slice(_, _) | Format(_) => {},
     }
 }
 

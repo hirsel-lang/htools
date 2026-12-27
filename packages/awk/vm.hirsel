@@ -198,10 +198,75 @@ fn numeric_operand(code: List[Op], next: u64, end: u64) -> bool {
                     | BinaryOp(AtLeast)
                     | BinaryOp(LessThan)
                     | BinaryOp(AtMost) => true,
-                _ => false,
+                BinaryOp(
+                    Add
+                        | Subtract
+                        | Multiply
+                        | Divide
+                        | Modulo
+                        | Power
+                        | Match
+                        | NoMatch
+                        | Concat
+                        | Member,
+                )
+                    | Number(_)
+                    | Text(_)
+                    | Pattern(_)
+                    | Var(_)
+                    | Field
+                    | Column(_)
+                    | Element(_)
+                    | Negate
+                    | Positive
+                    | Not
+                    | Boolean
+                    | Inc(_, _)
+                    | Assign(_)
+                    | Jump(_)
+                    | Unless(_)
+                    | Short(_, _)
+                    | Print(_, _)
+                    | Call(_, _)
+                    | Load
+                    | Discard
+                    | Keys(_)
+                    | NextKey(_, _)
+                    | NextRecord => false,
             }
         },
-        _ => false,
+        BinaryOp(
+            EqualTo
+                | Unequal
+                | LessThan
+                | AtMost
+                | GreaterThan
+                | AtLeast
+                | Match
+                | NoMatch
+                | Concat
+                | Member,
+        )
+            | Assign(None)
+            | Text(_)
+            | Pattern(_)
+            | Var(_)
+            | Field
+            | Column(_)
+            | Element(_)
+            | Not
+            | Boolean
+            | Inc(_, _)
+            | Jump(_)
+            | Unless(_)
+            | Short(_, _)
+            | Print(_, _)
+            | Call(_, _)
+            | Load
+            | Discard
+            | Keys(_)
+            | NextKey(_, _)
+            | NextRecord => false,
     }
 }
 
@@ -294,18 +359,18 @@ fn execute(
                 },
                 Inc(up, post) => {
                     let dest = pop(mut v)
-                    match take dest {
-                        Cell(i, key) => {
+                    match dest {
+                        Cell(i, take key) => {
                             push(mut v, increment_cell(mut v.arrays[i], take key, up, post))
                         },
-                        other => {
-                            let before = numeric(value(mut v, other))
+                        Immediate(_) | Variable(_) | ColumnRef(_) | Regex(_) => {
+                            let before = numeric(value(mut v, dest))
                             let after = if up {
                                 before + 1.0
                             } else {
                                 before - 1.0
                             }
-                            assign(mut v, other, Numeric(after))?
+                            assign(mut v, dest, Numeric(after))?
                             push(
                                 mut v,
                                 Numeric(
@@ -323,7 +388,7 @@ fn execute(
                     let rhs = evaluate(mut v)
                     let dest = pop(mut v)
                     if let Some(b) = operation {
-                        match take dest {
+                        match dest {
                             Cell(i, key) => {
                                 push(mut v, assign_cell(mut v.arrays[i], key, b, rhs)?)
                             },
@@ -338,9 +403,9 @@ fn execute(
                                     push(mut v, take x)
                                 }
                             },
-                            other => {
-                                let x = compute(b, value(mut v, other), rhs)?
-                                assign(mut v, other, clone(x))?
+                            Immediate(_) | ColumnRef(_) | Regex(_) => {
+                                let x = compute(b, value(mut v, dest), rhs)?
+                                assign(mut v, dest, clone(x))?
                                 push(mut v, take x)
                             },
                         }
@@ -354,15 +419,21 @@ fn execute(
                     let x = binary_eval(mut v, b)?
                     push(mut v, take x)
                 },
-                Negate | Positive | Not | Boolean => {
+                Negate => {
                     let x = evaluate(mut v)
-                    let y = match op {
-                        Negate => Numeric(-numeric(x)),
-                        Positive => Numeric(numeric(x)),
-                        Not => boolean(!truth(x)),
-                        _ => boolean(truth(x)),
-                    }
-                    push(mut v, take y)
+                    push(mut v, Numeric(-numeric(x)))
+                },
+                Positive => {
+                    let x = evaluate(mut v)
+                    push(mut v, Numeric(numeric(x)))
+                },
+                Not => {
+                    let x = evaluate(mut v)
+                    push(mut v, boolean(!truth(x)))
+                },
+                Boolean => {
+                    let x = evaluate(mut v)
+                    push(mut v, boolean(truth(x)))
                 },
                 Jump(end) => {
                     pc = end

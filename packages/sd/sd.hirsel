@@ -51,7 +51,7 @@ pub fn compile(pattern: String, syntax: Syntax, fold: bool) -> Result[Matcher, S
         syntax: match syntax {
             Basic => Basic,
             Extended => Extended,
-            _ => Perl
+            Fixed | Perl => Perl
         },
         longest: syntax == Basic || syntax == Extended,
         ignore_case: fold,

@@ -189,7 +189,7 @@ fn prefix(mut c: Compiler) -> Result[(), String] {
                 }
             }
         },
-        _ => match s {
+        Symbol | Eof => match s {
             "(" => {
                 expression(mut c, 1)?
                 expect(mut c, ")")?
@@ -521,7 +521,25 @@ fn field_limit(code: List[Op]) -> u64 {
                 return ALL_FIELDS
             },
             Field | Assign(_) | Inc(_, _) | Call(Sub, _) | Call(Gsub, _) => return ALL_FIELDS,
-            _ => {},
+            Call(Length | Substr | Index | Split | Lower | Upper | Sprintf | Int, _)
+                | Number(_)
+                | Text(_)
+                | Pattern(_)
+                | Element(_)
+                | BinaryOp(_)
+                | Negate
+                | Positive
+                | Not
+                | Boolean
+                | Jump(_)
+                | Unless(_)
+                | Short(_, _)
+                | Print(_, _)
+                | Load
+                | Discard
+                | Keys(_)
+                | NextKey(_, _)
+                | NextRecord => {},
         }
     }
     limit

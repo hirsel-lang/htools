@@ -115,7 +115,7 @@ fn emit(doc: toml.Document, node: u64, raw: bool, mut out: String) -> Result[(),
             },
         ),
         Float(bits) => std.float.push_json_f64(mut out, float.from_bits64(bits)),
-        _ => {
+        Date(_) | LocalTime(_) | LocalDateTime(..) | OffsetDateTime(..) => {
             let text = temporal(value)?
             if raw {
                 string.push(mut out, text)
@@ -156,7 +156,14 @@ fn shell(doc: toml.Document, node: u64) -> toml.Value {
     match view value {
         Table(_) => Table([]),
         Array(_) => Array([]),
-        _ => clone(value),
+        Text(_)
+            | Boolean(_)
+            | Integer(_)
+            | Float(_)
+            | Date(_)
+            | LocalTime(_)
+            | LocalDateTime(..)
+            | OffsetDateTime(..) => clone(value),
     }
 }
 
@@ -235,7 +242,17 @@ fn copy_children(
                 copy_children(src, item, mut dst, child, edit, editing)?
             }
         },
-        _ => {},
+        Some(
+            Text(_)
+                | Boolean(_)
+                | Integer(_)
+                | Float(_)
+                | Date(_)
+                | LocalTime(_)
+                | LocalDateTime(..)
+                | OffsetDateTime(..),
+        ) => {},
+        None => return Error("missing value"),
     }
     Ok(())
 }

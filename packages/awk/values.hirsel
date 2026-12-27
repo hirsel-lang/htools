@@ -243,7 +243,16 @@ fn relation(op: Binary, cmp: Order) -> bool {
         AtMost => cmp != Greater,
         GreaterThan => cmp == Greater,
         AtLeast => cmp != Less,
-        _ => fail("expected comparison"),
+        Add
+            | Subtract
+            | Multiply
+            | Divide
+            | Modulo
+            | Power
+            | Match
+            | NoMatch
+            | Concat
+            | Member => fail("expected comparison"),
     }
 }
 
@@ -256,7 +265,7 @@ fn compute(op: Binary, a: Value, b: Value) -> Result[Value, String] {
             | AtMost
             | GreaterThan
             | AtLeast => return Ok(boolean(relation(op, compare(a, b)))),
-        _ => {},
+        Add | Subtract | Multiply | Divide | Modulo | Power | Match | NoMatch | Member => {},
     }
     let x = numeric(a)
     let y = numeric(b)
@@ -271,7 +280,16 @@ fn compute(op: Binary, a: Value, b: Value) -> Result[Value, String] {
             Divide => x / y,
             Modulo => std.float.fmod(x, y),
             Power => std.float.pow(x, y),
-            _ => return Error("invalid operator"),
+            EqualTo
+                | Unequal
+                | LessThan
+                | AtMost
+                | GreaterThan
+                | AtLeast
+                | Match
+                | NoMatch
+                | Concat
+                | Member => return Error("invalid operator"),
         },
     ))
 }

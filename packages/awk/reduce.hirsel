@@ -24,7 +24,16 @@ fn predicate(code: List[Op], at: u64) -> Option[TestNumber] {
     }
     match op {
         EqualTo | Unequal | LessThan | AtMost | GreaterThan | AtLeast => Some(TestNumber(op, rhs)),
-        _ => None,
+        Add
+            | Subtract
+            | Multiply
+            | Divide
+            | Modulo
+            | Power
+            | Match
+            | NoMatch
+            | Concat
+            | Member => None,
     }
 }
 
@@ -259,7 +268,7 @@ pub fn records(mut p: Program, lines: String, offset: u64, mut out: String) -> R
             } else {
                 None
             },
-            _ => None,
+            Whitespace | Scalars | Expression(_) => None,
         }
         if let Some(delim) = delimiter {
             reduce_rows(mut p.vm, p.lf, plan, delim, lines, at)
