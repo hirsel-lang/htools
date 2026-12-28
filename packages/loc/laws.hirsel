@@ -82,3 +82,206 @@ fn byte_masks_carry_line_and_delimiter_state_across_every_alignment() {
         }
     }
 }
+
+fn scan_bytes(s: Syntax, mut state: State, b: Bytes, mut totals: Counts) {
+    let mut i = 0u64
+    let mut code = state.quote != 0
+    let mut comment = state.blocks > 0
+    let n = list.len(b)
+    while i < n {
+        let c = b[i]
+        if state.blocks > 0 {
+            if starts(b, i, n, s.close) {
+                state.blocks -= 1
+                i += list.len(s.close)
+            } else if s.nested && starts(b, i, n, s.open) {
+                state.blocks += 1
+                i += list.len(s.open)
+            } else {
+                i += 1
+            }
+            continue
+        }
+        if state.quote != 0 {
+            if c == b'\\' && !state.raw && !(s.shell && state.quote == 39) {
+                i += 2
+                continue
+            }
+            if c == state.quote && (!state.triple || three(b, i, n)) {
+                let mut end = i + 1
+                while end < n && end - i <= state.hashes && b[end] == b'#' {
+                    end += 1
+                }
+                if end - i - 1 == state.hashes {
+                    state.quote = 0
+                    state.hashes = 0
+                    state.raw = false
+                    i = if state.triple {
+                        end + 2
+                    } else {
+                        end
+                    }
+                    state.triple = false
+                    continue
+                }
+            }
+            i += 1
+            continue
+        }
+        if space(c) {
+            i += 1
+            continue
+        }
+        if starts(b, i, n, s.open) {
+            state.blocks = 1
+            comment = true
+            i += list.len(s.open)
+            continue
+        }
+        if starts(b, i, n, s.line) && (!s.shell || i == 0 || space(b[i - 1]) || b[i - 1] == b';') {
+            comment = true
+            break
+        }
+        code = true
+        if s.markup {
+            if c == b'<' {
+                state.tag = true
+            }
+            if c == b'>' {
+                state.tag = false
+            }
+            if !state.tag {
+                i += 1
+                continue
+            }
+        }
+        if s.rust && c == b'r' {
+            let mut j = i + 1
+            while j < n && b[j] == b'#' {
+                j += 1
+            }
+            if j < n && b[j] == 34 {
+                state.raw = true
+                state.quote = 34
+                state.hashes = j - i - 1
+                i = j + 1
+                continue
+            }
+        }
+        if c == 34 || c == 39 || (s.backtick && c == 96) {
+            if s.rust && c == 39 && !(i + 2 < n && (b[i + 2] == 39 || b[i + 1] == b'\\')) {
+                i += 1
+                continue
+            }
+            state.quote = c
+            state.triple = s.triple && three(b, i, n)
+            if state.triple {
+                i += 2
+            }
+        }
+        i += 1
+    }
+    if code {
+        totals.code += 1
+    } else if comment {
+        totals.comments += 1
+    } else {
+        totals.blanks += 1
+    }
+}
+
+/// The marks only pass over bytes: every text counts as it does a byte at a time.
+@test
+fn marked_scan_counts_as_a_scan_of_every_byte() {
+    let parts = [
+        "\n",
+        "\n",
+        "\r\n",
+        " ",
+        "\t",
+        "x",
+        "r",
+        "r#",
+        "#",
+        "##",
+        "\"",
+        "\"",
+        "'",
+        "`",
+        "\\",
+        "/*",
+        "*/",
+        "//",
+        "/",
+        "*",
+        "--",
+        "--[[",
+        "]]",
+        "{-",
+        "-}",
+        "<!--",
+        "-->",
+        "<a",
+        ">",
+        ";",
+        "é",
+        "\"\"\"",
+        "'''",
+        "\"##",
+        "'a'",
+        "'\\''",
+        "let some_name = value",
+        "                    ",
+    ]
+    let mut seed = 1u64
+    for lang in [
+        "Rust",
+        "C",
+        "JavaScript",
+        "Go",
+        "Python",
+        "Shell",
+        "SQL",
+        "CSS",
+        "HTML",
+        "JSON",
+        "Lua",
+        "Haskell",
+        "Zig",
+        "Kotlin",
+        "Hirsel",
+    ] {
+        let s = syntax(lang)
+        for round in 0u64 .. 200 {
+            let mut text = string.new()
+            for _ in 0u64 .. 1 + round % 90 {
+                seed = int.wrapping_add(
+                    int.wrapping_mul(seed, 6364136223846793005),
+                    1442695040888963407,
+                )
+                string.push(mut text, parts[(seed >> 33) % 38])
+            }
+            let data = string.as_bytes(text)
+            let mut want = empty()
+            want.files = 1
+            let mut state = State(
+                blocks: 0,
+                quote: 0,
+                triple: false,
+                raw: false,
+                hashes: 0,
+                tag: false,
+            )
+            let mut start = 0u64
+            while start < list.len(data) {
+                let end = option.unwrap_or(
+                    list.find_byte(data, start, list.len(data), 10),
+                    list.len(data),
+                )
+                scan_bytes(s, mut state, list.slice(data, start, end), mut want)
+                start = end + 1
+            }
+            assert(count(lang, data) == want)
+        }
+    }
+}
