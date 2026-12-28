@@ -1,3 +1,6 @@
+/// Output held before it is handed to the writer.
+const OUTPUT_BATCH: u64 = 32768
+
 fn argument(argv: Args, mut i: u64) -> Result[String, String] {
     let Some(s) = args.get(argv, i) else {
         return Error("missing argument")
@@ -79,34 +82,27 @@ fn run(argv: Args, input: Stdin, out: Stdout, root: Dir) -> Result[(), String] w
             }
             if pending {
                 quit = sed.execute(mut p, mut line, lf, false, mut output)
-                std.io.write(mut dst, output) ?=> |_| "write failed"
-                string.clear(mut output)
+                if string.byte_len(output) >= OUTPUT_BATCH {
+                    std.io.write(mut dst, output) ?=> |_| "write failed"
+                    string.clear(mut output)
+                }
                 if quit {
                     break
                 }
             }
-            let Some(text) = string.view_utf8(raw) else {
-                return Error("invalid UTF-8")
+            lf = raw[list.len(raw) - 1] == b'\n'
+            if lf {
+                let _ = list.pop(mut raw)
             }
-            lf = string.ends_with(text, "\n")
-            string.clear(mut line)
-            string.push(
-                mut line,
-                string.slice(
-                    text,
-                    0,
-                    if lf {
-                        list.len(raw) - 1
-                    } else {
-                        list.len(raw)
-                    },
-                ),
-            )
+            let text = string.from_utf8(core.replace(mut raw, list.new())) ?=> |_| "invalid UTF-8"
+            raw = string.into_bytes(core.replace(mut line, take text))
             pending = sed.needs_last(p)
             if !pending {
                 quit = sed.execute(mut p, mut line, lf, false, mut output)
-                std.io.write(mut dst, output) ?=> |_| "write failed"
-                string.clear(mut output)
+                if string.byte_len(output) >= OUTPUT_BATCH {
+                    std.io.write(mut dst, output) ?=> |_| "write failed"
+                    string.clear(mut output)
+                }
                 if quit {
                     break
                 }
@@ -118,8 +114,8 @@ fn run(argv: Args, input: Stdin, out: Stdout, root: Dir) -> Result[(), String] w
     }
     if pending && !quit {
         let _ = sed.execute(mut p, mut line, lf, true, mut output)
-        std.io.write(mut dst, output) ?=> |_| "write failed"
     }
+    std.io.write(mut dst, output) ?=> |_| "write failed"
     std.io.flush(mut dst) ?=> |_| "write failed"
     Ok(())
 }

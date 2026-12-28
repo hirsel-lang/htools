@@ -13,7 +13,7 @@ type Action =
     | Insert(String)
     | Append(String)
     | Change(String)
-    | TranslateAscii(Inline[u8, 128])
+    | TranslateAscii(Inline[u8, 256])
     | Translate(Map[char, char])
     | Sub(sd.Matcher, sd.Replacement, u64, u64, bool)
 
@@ -205,11 +205,11 @@ fn unescape(s: String) -> String {
     take text
 }
 
-const ASCII_IDENTITY: Inline[u8, 128] = ascii_identity()
+const BYTE_IDENTITY: Inline[u8, 256] = byte_identity()
 
-fn ascii_identity() -> Inline[u8, 128] {
-    let mut table: Inline[u8, 128] = [0; 128]
-    for i in 0u64 .. 128 {
+fn byte_identity() -> Inline[u8, 256] {
+    let mut table: Inline[u8, 256] = [0; 256]
+    for i in 0u64 .. 256 {
         table[i] = int.truncate(i)
     }
     table
@@ -222,7 +222,7 @@ fn translate(mut p: Parser, s: String) -> Result[Action, String] {
     let from = string.as_bytes(a)
     let into = string.as_bytes(b)
     if list.len(from) == list.len(into) {
-        let mut ascii = ASCII_IDENTITY
+        let mut ascii = BYTE_IDENTITY
         let mut at = 0u64
         while at < list.len(from) && from[at] < 128 && into[at] < 128 {
             ascii[from[at]] = into[at]
@@ -454,10 +454,7 @@ pub fn execute(mut p: Program, mut line: String, lf: bool, last: bool, mut out: 
                 _ => {
                     let mut raw = string.into_bytes(core.replace(mut line, string.new()))
                     for at in 0u64 .. list.len(raw) {
-                        let b = raw[at]
-                        if b < 128 {
-                            raw[at] = table[b]
-                        }
+                        raw[at] = table[raw[at]]
                     }
                     line = result.unwrap(string.from_utf8(take raw))
                 },
