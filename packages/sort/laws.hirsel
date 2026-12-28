@@ -178,3 +178,31 @@ fn long_prefix_ties_and_output_boundaries() {
     o.unique = true
     expect_batches(data, o, expected)
 }
+
+// The first lines hold two decimals, so later ones with three share prefixes.
+@test
+fn radix_orders_decimals_beyond_the_sampled_places() {
+    let mut data = string.new()
+    for tail in [" b", " a", "5"] {
+        for i in 0u64 .. 400 {
+            let n = i * 173 % 400
+            string.push(mut data, "\(n / 100).\(n % 100:02d)\(tail)\n")
+        }
+    }
+    let mut up = string.new()
+    let mut down = string.new()
+    for i in 0u64 .. 400 {
+        for tail in [" a", " b", "5"] {
+            string.push(mut up, "\(i / 100).\(i % 100:02d)\(tail)\n")
+        }
+        let j = 399 - i
+        for tail in ["5", " b", " a"] {
+            string.push(mut down, "\(j / 100).\(j % 100:02d)\(tail)\n")
+        }
+    }
+    let mut o = defaults()
+    o.numeric = true
+    assert(sorted(string.as_bytes(data), o) == string.as_bytes(up))
+    o.reverse = true
+    assert(sorted(string.as_bytes(data), o) == string.as_bytes(down))
+}

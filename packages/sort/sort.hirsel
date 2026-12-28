@@ -30,10 +30,10 @@ fn field_end(b: Bytes, start: u64, sep: Option[u8]) -> u64 noalloc {
         }
     }
     let mut i = start
-    while i < n && blank(b[i]) {
+    while i < n && b[i] <= 32 && blank(b[i]) {
         i += 1
     }
-    while i < n && !blank(b[i]) {
+    while i < n && (b[i] > 32 || !blank(b[i])) {
         i += 1
     }
     i
@@ -87,34 +87,85 @@ fn magnitude_start(b: Bytes) -> (bool, u64) noalloc {
 
 const BIAS: u64 = 0x8000000000000000
 
-fn prefix(b: Bytes, numeric: bool) -> u64 noalloc {
+fn prefix(b: Bytes) -> u64 noalloc {
     let n = list.len(b)
-    if !numeric {
-        if n >= 8 {
-            return list.word_be(b, 0)
-        }
-        let mut p = 0u64
-        for i in 0u64 .. n {
-            p |= int.widen(b[i]) << (56 - 8 * i)
-        }
-        return p
+    if n >= 8 {
+        return list.word_be(b, 0)
     }
+    let mut p = 0u64
+    for i in 0u64 .. n {
+        p |= int.widen(b[i]) << (56 - 8 * i)
+    }
+    p
+}
+
+/// A number's first places decimals and all before them, never out of order:
+/// numbers that differ further on, or are too large, share a prefix. Also whether
+/// the prefix is all of the number.
+fn number_prefix(b: Bytes, places: u64) -> (u64, bool) noalloc {
+    let n = list.len(b)
     let (neg, start) = magnitude_start(b)
     let mut at = start
     let mut v = 0u64
+    let mut large = false
+    let mut fraction = false
     while at < n && digit(b[at]) {
-        if at - start == 18 {
-            v = BIAS - 1;
+        if at - start == 18 - places {
+            large = true
             break
         }
         v = v * 10 + int.widen(b[at] - 48)
         at += 1
     }
-    if neg {
-        BIAS - v
+    if large {
+        v = BIAS - 1
     } else {
-        BIAS + v
+        at += 1
+        fraction = at <= n && b[at - 1] == 46
+        for _ in 0u64 .. places {
+            fraction = fraction && at < n && digit(b[at])
+            v = v * 10
+                + if fraction {
+                    int.widen(b[at] - 48)
+                } else {
+                    0u64
+                }
+            at += 1
+        }
     }
+    let mut exact = !large
+    while exact && at < n && fraction && digit(b[at]) {
+        exact = b[at] == 48
+        at += 1
+    }
+    (
+        if neg {
+            BIAS - v
+        } else {
+            BIAS + v
+        },
+        exact,
+    )
+}
+
+/// How many decimals prefixes hold: the most among the first keys, up to six.
+fn sampled_places(data: Bytes, o: Options) -> u64 noalloc {
+    let n = list.len(data)
+    let mut places = 0u64
+    let mut lo = 0u64
+    for _ in 0u64 .. 64 {
+        if lo >= n {
+            break
+        }
+        let hi = match list.find_byte(data, lo, n, 10) {
+            Some(pos) => pos,
+            None => n
+        }
+        let d = decimal(key_part(list.slice(data, lo, hi), o))
+        places = order.max(places, d.end - d.fraction)
+        lo = hi + 1
+    }
+    order.min(places, 6)
 }
 
 type Decimal: plain {
@@ -557,7 +608,7 @@ fn radix_ties[T: integer + cross](
     mut rows: List[Row[T]],
     mut tmp: List[Row[T]],
     o: Options,
-    common: u64,
+    skip: Option[u64],
     shortest: u64,
 ) {
     let n = list.len(rows)
@@ -567,19 +618,21 @@ fn radix_ties[T: integer + cross](
         while hi < n && rows[hi].prefix == rows[lo].prefix {
             hi += 1
         }
-        if hi - lo > 1 && common > 0 {
-            if list.is_empty(tmp) {
-                tmp = list.with_capacity(n)
-                list.fill(mut tmp, n, rows[0])
+        if hi - lo > 1 {
+            if let Some(common) = skip {
+                if list.is_empty(tmp) {
+                    tmp = list.with_capacity(n)
+                    list.fill(mut tmp, n, rows[0])
+                }
+                for j in hi .. order.min(n, hi + hi - lo) {
+                    let key: u64 = int.narrow(rows[j].lo) + common
+                    list.prefetch(data, key)
+                    list.prefetch(data, key + 48)
+                }
+                refine(data, mut rows, mut tmp, lo, hi, common, shortest, o, 0)
+            } else {
+                sort_run(data, mut rows, lo, hi, o)
             }
-            for j in hi .. order.min(n, hi + hi - lo) {
-                let key: u64 = int.narrow(rows[j].lo) + common
-                list.prefetch(data, key)
-                list.prefetch(data, key + 48)
-            }
-            refine(data, mut rows, mut tmp, lo, hi, common, shortest, o, 0)
-        } else if hi - lo > 1 {
-            sort_run(data, mut rows, lo, hi, o)
         }
         lo = hi
     }
@@ -589,7 +642,7 @@ fn radix_8[T: integer + cross](
     data: Bytes,
     mut rows: List[Row[T]],
     o: Options,
-    common: u64,
+    skip: Option[u64],
     shortest: u64,
 ) {
     let n = list.len(rows)
@@ -625,14 +678,14 @@ fn radix_8[T: integer + cross](
         }
         tmp = replace(mut rows, take tmp)
     }
-    radix_ties(data, mut rows, mut tmp, o, common, shortest)
+    radix_ties(data, mut rows, mut tmp, o, skip, shortest)
 }
 
 fn radix_12[T: integer + cross](
     data: Bytes,
     mut rows: List[Row[T]],
     o: Options,
-    common: u64,
+    skip: Option[u64],
     shortest: u64,
 ) {
     let n = list.len(rows)
@@ -693,14 +746,14 @@ fn radix_12[T: integer + cross](
             tmp = replace(mut rows, take tmp)
         }
     }
-    radix_ties(data, mut rows, mut tmp, o, common, shortest)
+    radix_ties(data, mut rows, mut tmp, o, skip, shortest)
 }
 
 fn radix[T: integer + cross](
     data: Bytes,
     mut rows: List[Row[T]],
     o: Options,
-    common: u64,
+    skip: Option[u64],
     shortest: u64,
 ) {
     let n = list.len(rows)
@@ -715,7 +768,7 @@ fn radix[T: integer + cross](
         }
         if i == n {
             let mut tmp: List[Row[T]] = []
-            radix_ties(data, mut rows, mut tmp, o, common, shortest)
+            radix_ties(data, mut rows, mut tmp, o, skip, shortest)
             return
         }
         if i == 1 {
@@ -749,7 +802,7 @@ fn radix[T: integer + cross](
                     lo = hi
                 }
                 let mut tmp: List[Row[T]] = []
-                radix_ties(data, mut rows, mut tmp, o, common, shortest)
+                radix_ties(data, mut rows, mut tmp, o, skip, shortest)
                 return
             }
         }
@@ -760,7 +813,7 @@ fn radix[T: integer + cross](
         }
         if i == n {
             let mut tmp: List[Row[T]] = []
-            radix_ties(data, mut rows, mut tmp, o, common, shortest)
+            radix_ties(data, mut rows, mut tmp, o, skip, shortest)
             return
         }
         if i == 1 {
@@ -794,15 +847,15 @@ fn radix[T: integer + cross](
                     lo = hi
                 }
                 let mut tmp: List[Row[T]] = []
-                radix_ties(data, mut rows, mut tmp, o, common, shortest)
+                radix_ties(data, mut rows, mut tmp, o, skip, shortest)
                 return
             }
         }
     }
     if n < 16384 {
-        radix_8(data, mut rows, o, common, shortest)
+        radix_8(data, mut rows, o, skip, shortest)
     } else {
-        radix_12(data, mut rows, o, common, shortest)
+        radix_12(data, mut rows, o, skip, shortest)
     }
 }
 
@@ -837,6 +890,11 @@ fn run[T: integer + cross](
     let mut rows: List[Row[T]] = list.with_capacity(count)
     let mut lo = start
     let lexical = !o.numeric && o.first == 1 && o.last == 0
+    let places = if o.numeric {
+        sampled_places(data, o)
+    } else {
+        0u64
+    }
     let mut common = if lexical && count >= 128 {
         order.min(64u64, end - start)
     } else {
@@ -844,13 +902,14 @@ fn run[T: integer + cross](
     }
     let mut shortest = end - start
     let mut stale = 0u64
+    let mut exact = o.numeric && !o.unique
     while lo < end {
         let hi = match list.find_byte(data, lo, end, 10) {
             Some(pos) => pos,
             None => end
         }
+        shortest = order.min(shortest, hi - lo)
         let key = if lexical {
-            shortest = order.min(shortest, hi - lo)
             if common > 0 {
                 let j = shared_prefix(data, start, lo, order.min(common, shortest))
                 if j != common {
@@ -861,37 +920,50 @@ fn run[T: integer + cross](
             if hi - lo >= common + 8 {
                 list.word_be(data, lo + common)
             } else {
-                prefix(list.slice(data, lo + common, hi), false)
+                prefix(list.slice(data, lo + common, hi))
             }
         } else {
-            prefix(key_part(list.slice(data, lo, hi), o), o.numeric)
+            let key = key_part(list.slice(data, lo, hi), o)
+            if o.numeric {
+                let (number, whole) = number_prefix(key, places)
+                exact = exact && whole
+                number
+            } else {
+                prefix(key)
+            }
         }
         list.push(mut rows, Row(prefix: key, lo: int.narrow(lo), hi: int.narrow(hi)))
         lo = hi + 1
     }
     for i in 0u64 .. stale {
         let row = rows[i]
-        rows[i]
-            .prefix = prefix(
-            list.slice(data, int.narrow(row.lo) + common, int.narrow(row.hi)),
-            false,
-        )
+        rows[i].prefix = prefix(list.slice(data, int.narrow(row.lo) + common, int.narrow(row.hi)))
     }
     radix(
         data,
         mut rows,
         o,
         if lexical && shortest >= common + 8 {
-            common + 8
+            Some(common + 8)
+        } else if exact {
+            Some(0u64)
         } else {
-            0
+            None
         },
         shortest,
     )
     if lexical && (start != 0 || end != list.len(data) || o.unique) {
         for i in 0u64 .. list.len(rows) {
             let r = rows[i]
-            rows[i].prefix = prefix(list.slice(data, int.narrow(r.lo), int.narrow(r.hi)), false)
+            rows[i].prefix = prefix(list.slice(data, int.narrow(r.lo), int.narrow(r.hi)))
+        }
+    }
+    if exact && (start != 0 || end != list.len(data)) {
+        for i in 0u64 .. list.len(rows) {
+            let r = rows[i]
+            let line = list.slice(data, int.narrow(r.lo), int.narrow(r.hi))
+            let (number, _) = number_prefix(key_part(line, o), places)
+            rows[i].prefix = number
         }
     }
     take rows
@@ -1028,7 +1100,7 @@ fn short_lines(data: Bytes, count: u64, o: Options) -> Option[Bytes] {
             let raw: u64 = list.word_be(data, lo)
             raw & ~(int.U64_MAX >> (8 * len))
         } else {
-            prefix(list.slice(data, lo, hi), false)
+            prefix(list.slice(data, lo, hi))
         }
         let mut key = word | len
         if o.numeric {
