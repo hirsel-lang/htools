@@ -29,6 +29,7 @@ type Op =
     | Column(u64)
     | Element(u64)
     | BinaryOp(Binary)
+    | WithNumber(Binary, f64)
     | Negate
     | Positive
     | Not
@@ -59,6 +60,7 @@ type Compiler {
     code: List[Op],
     patterns: List[sd.Matcher],
     rules: List[Rule],
+    edits: bool,
 }
 
 fn symbol(mut names: Map[String, u64], name: String) -> u64 {
@@ -113,6 +115,42 @@ fn patch(mut c: Compiler, i: u64, condition: bool) {
     }
 }
 
+/// Whether running code from a position on leaves earlier operands as they were.
+fn pure(code: List[Op], from: u64) -> bool {
+    for i in from .. list.len(code) {
+        if let Assign(_) | Inc(_, _) | Call(Split | Sub | Gsub, _) = code[i] {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether code from a position on names a field to be written.
+fn names_field(code: List[Op], from: u64) -> bool {
+    for i in from .. list.len(code) {
+        if let Column(n) = code[i] {
+            if n != 0 {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Removes the instruction at a position no jump crosses from before.
+fn erase(mut c: Compiler, at: u64) {
+    let _ = list.remove(mut c.code, at)
+    for i in at .. list.len(c.code) {
+        if let Jump(end) = c.code[i] {
+            c.code[i] = Jump(end - 1)
+        } else if let Unless(end) = c.code[i] {
+            c.code[i] = Unless(end - 1)
+        } else if let Short(test, end) = c.code[i] {
+            c.code[i] = Short(test, end - 1)
+        }
+    }
+}
+
 fn builtin(s: String) -> Result[Builtin, String] {
     Ok(
         match s {
@@ -133,14 +171,21 @@ fn builtin(s: String) -> Result[Builtin, String] {
 
 fn arguments(mut c: Compiler, refs: bool) -> Result[u64, String] {
     let mut count = 0u64
+    let mut loads: List[u64] = list.new()
     loop {
         expression(mut c, 1)?
         count += 1
         if !refs && is(c, ",") {
+            list.push(mut loads, list.len(c.code))
             emit(mut c, Load)
         }
         if !eat(mut c, ",") {
             break
+        }
+    }
+    if !list.is_empty(loads) && pure(c.code, loads[0]) {
+        while let Some(at) = list.pop(mut loads) {
+            erase(mut c, at)
         }
     }
     Ok(count)
@@ -169,12 +214,16 @@ fn prefix(mut c: Compiler) -> Result[(), String] {
         Word => {
             if eat(mut c, "(") {
                 let f = builtin(s)?
+                let start = list.len(c.code)
                 let n = if is(c, ")") {
                     0u64
                 } else {
                     arguments(mut c, f == Split || f == Gsub || f == Sub)?
                 }
                 expect(mut c, ")")?
+                if n == 3 && (f == Gsub || f == Sub) {
+                    c.edits = c.edits || names_field(c.code, start)
+                }
                 emit(mut c, Call(f, n))
             } else if s == "length" {
                 emit(mut c, Call(Length, 0))
@@ -216,7 +265,9 @@ fn prefix(mut c: Compiler) -> Result[(), String] {
                 )
             },
             "++" | "--" => {
+                let start = list.len(c.code)
                 expression(mut c, 14)?
+                c.edits = c.edits || names_field(c.code, start)
                 emit(mut c, Inc(s == "++", false))
             },
             _ => return Error("unexpected token \(s)"),
@@ -276,7 +327,17 @@ fn binary(s: String) -> Binary {
     }
 }
 
+fn arithmetic(b: Binary) -> bool {
+    b == Add || b == Subtract || b == Multiply || b == Divide || b == Modulo || b == Power
+}
+
+/// Whether an operator takes a number on its right as it is.
+fn numeric_operator(b: Binary) -> bool {
+    !(b == Match || b == NoMatch || b == Concat || b == Member)
+}
+
 fn expression(mut c: Compiler, min: u64) -> Result[(), String] {
+    let start = list.len(c.code)
     prefix(mut c)?
     loop {
         let rank = precedence(c.tokens[c.pos])
@@ -286,6 +347,9 @@ fn expression(mut c: Compiler, min: u64) -> Result[(), String] {
         let op = string.from(c.tokens[c.pos].text)
         if rank != 8 {
             c.pos += 1
+        }
+        if rank == 1 || rank == 13 {
+            c.edits = c.edits || names_field(c.code, start)
         }
         if rank == 13 {
             emit(mut c, Inc(op == "++", true))
@@ -304,6 +368,7 @@ fn expression(mut c: Compiler, min: u64) -> Result[(), String] {
             let end = list.len(c.code)
             c.code[i] = Short(rank == 3, end)
         } else {
+            let at = list.len(c.code)
             if rank != 1 {
                 emit(mut c, Load)
             }
@@ -315,6 +380,9 @@ fn expression(mut c: Compiler, min: u64) -> Result[(), String] {
                     rank + 1
                 },
             )?
+            if rank != 1 && pure(c.code, at) {
+                erase(mut c, at)
+            }
             if rank == 1 {
                 emit(
                     mut c,
@@ -327,16 +395,19 @@ fn expression(mut c: Compiler, min: u64) -> Result[(), String] {
                     ),
                 )
             } else {
-                emit(
-                    mut c,
-                    BinaryOp(
-                        if rank == 8 {
-                            Concat
-                        } else {
-                            binary(op)
-                        },
-                    ),
-                )
+                let b: Binary = if rank == 8 {
+                    Concat
+                } else {
+                    binary(op)
+                }
+                let last = list.len(c.code) - 1
+                if last == at && numeric_operator(b) {
+                    if let Number(x) = c.code[last] {
+                        c.code[last] = WithNumber(b, x)
+                        continue
+                    }
+                }
+                emit(mut c, BinaryOp(b))
             }
         }
     }
@@ -477,6 +548,7 @@ fn parse(source: String) -> Result[Compiler, String] {
         code: list.new(),
         patterns: list.new(),
         rules: list.new(),
+        edits: false,
     )
     let special: List[String] = ["NR", "FNR", "NF", "FS", "OFS", "ORS"]
     for s in special {
@@ -510,7 +582,11 @@ fn parse(source: String) -> Result[Compiler, String] {
     Ok(take c)
 }
 
-fn field_limit(code: List[Op]) -> u64 {
+/// The last field a record is split into, all of them when some are edited.
+fn field_limit(code: List[Op], edits: bool) -> u64 {
+    if edits {
+        return ALL_FIELDS
+    }
     let mut limit = 0u64
     for op in code {
         match op {
@@ -520,13 +596,16 @@ fn field_limit(code: List[Op]) -> u64 {
             Var(i) => if i == NF {
                 return ALL_FIELDS
             },
-            Field | Assign(_) | Inc(_, _) | Call(Sub, _) | Call(Gsub, _) => return ALL_FIELDS,
-            Call(Length | Substr | Index | Split | Lower | Upper | Sprintf | Int, _)
+            Field => return ALL_FIELDS,
+            Call(_, _)
+                | Assign(_)
+                | Inc(_, _)
                 | Number(_)
                 | Text(_)
                 | Pattern(_)
                 | Element(_)
                 | BinaryOp(_)
+                | WithNumber(_, _)
                 | Negate
                 | Positive
                 | Not

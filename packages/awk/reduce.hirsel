@@ -13,13 +13,7 @@ type Reduction: plain {
 }
 
 fn predicate(code: List[Op], at: u64) -> Option[TestNumber] {
-    let Load = code[at + 1] else {
-        return None
-    }
-    let Number(rhs) = code[at + 2] else {
-        return None
-    }
-    let BinaryOp(op) = code[at + 3] else {
+    let WithNumber(op, rhs) = code[at + 1] else {
         return None
     }
     match op {
@@ -43,15 +37,15 @@ fn plan_rule(code: List[Op], rule: Rule) -> Option[Reduction] {
     let mut row_test: Option[TestNumber] = None
     let mut field_test: Option[TestNumber] = None
     let mut column = 0u64
-    if end - at >= 8 {
+    if end - at >= 6 {
         if let Var(var) = code[at] {
             if var != NR {
                 return None
             }
             row_test = Some(predicate(code, at)?)
-            at += 4
+            at += 2
             if let Short(false, skip) = code[at] {
-                if end - at < 10 || skip != at + 6 {
+                if end - at < 8 || skip != at + 4 {
                     return None
                 }
                 at += 1
@@ -63,7 +57,7 @@ fn plan_rule(code: List[Op], rule: Rule) -> Option[Reduction] {
             }
             column = i
             field_test = Some(predicate(code, at)?)
-            at += 4
+            at += 2
             if let Some(_) = row_test {
                 let Boolean = code[at] else {
                     return None
@@ -268,7 +262,7 @@ pub fn records(mut p: Program, lines: String, offset: u64, mut out: String) -> R
             } else {
                 None
             },
-            Whitespace | Scalars | Expression(_) => None,
+            Whitespace | Scalars | Class(_, _) | Expression(_) => None,
         }
         if let Some(delim) = delimiter {
             reduce_rows(mut p.vm, p.lf, plan, delim, lines, at)

@@ -108,6 +108,14 @@ fn regex_and_string_functions() {
         )
             == "2 AA bb\nbc 3 3\n",
     )
+    assert(
+        run_case(
+            "{print substr($0,0,2),substr($0,-3,1),substr($0,2.9,1.9),substr($0,3,1e300),substr($0,9) \"|\"}",
+            " ",
+            ["hµllo"],
+        )
+            == "hµ h µ llo |\n",
+    )
 }
 
 @test

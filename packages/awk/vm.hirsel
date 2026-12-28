@@ -1,94 +1,141 @@
-fn collect(mut v: Machine, n: u64) -> List[Value] {
-    let mut args: List[Value] = list.with_capacity(n)
-    for _ in 0u64 .. n {
-        list.push(mut args, evaluate(mut v))
-    }
-    for i in 0u64 .. n / 2 {
-        list.swap(mut args, i, n - 1 - i)
-    }
-    take args
-}
-
-fn split_call(mut v: Machine, n: u64) -> Result[Value, String] {
+/// Splits an operand into an array numbered from one.
+fn split_call(mut v: Machine, mut patterns: List[sd.Matcher], n: u64) -> Result[Value, String] {
     if n != 2 && n != 3 {
         return Error("split requires two or three arguments")
     }
-    let delim = if n == 3 {
-        pop(mut v)
-    } else {
-        Variable(FS)
-    }
-    let Variable(index) = pop(mut v) else {
+    let base = list.len(v.stack) - n
+    let Variable(index) = v.stack[base + 1] else {
         return Error("split expects an array")
     }
-    let s = display(evaluate(mut v))
+    settle(mut v, mut patterns, base)
+    let s = display_at(v, base)
     let mut fields: List[Span] = list.new()
-    if let Regex(i) = delim {
-        split_regex(s, mut v.patterns[i], mut fields, ALL_FIELDS)
+    if n == 2 {
+        split_fields(s, mut v.sep, mut fields, ALL_FIELDS)
+    } else if let Regex(i) = v.stack[base + 2] {
+        split_regex(s, mut patterns[i], mut fields, ALL_FIELDS)
     } else {
-        let mut sep = separator(display(value(mut v, delim)))?
-        split_fields(s, mut sep, mut fields, ALL_FIELDS)
+        let delim = display_at(v, base + 2)
+        if let Some(mut sep) = plain_separator(delim) {
+            split_fields(s, mut sep, mut fields, ALL_FIELDS)
+        } else {
+            let i = computed(mut v, mut patterns, take delim)?
+            split_regex(s, mut patterns[i], mut fields, ALL_FIELDS)
+        }
+    }
+    let count = list.len(fields)
+    for i in list.len(v.ordinals) .. count {
+        list.push(mut v.ordinals, "\(i+1)")
+    }
+    if map.len(v.arrays[index]) == count && refill(mut v.arrays[index], v.ordinals, s, fields) {
+        return Ok(scalar(count))
     }
     let mut array: Map[String, Value] = map.new()
-    for i in 0u64 .. list.len(fields) {
+    map.reserve(mut array, count)
+    for i in 0u64 .. count {
         let f = fields[i]
-        map.insert(mut array, "\(i+1)", input_value(string.slice(s, f.lo, f.hi)))
+        map.insert(
+            mut array,
+            string.from(v.ordinals[i]),
+            Input(string.from(string.slice(s, f.lo, f.hi))),
+        )
     }
     v.arrays[index] = take array
-    Ok(scalar(list.len(fields)))
+    Ok(scalar(count))
 }
 
-fn substitute(mut v: Machine, n: u64, global: bool) -> Result[Value, String] {
+/// Overwrites the elements numbered from one, or fails at the first one missing.
+fn refill(
+    mut a: Map[String, Value],
+    ordinals: List[String],
+    s: String,
+    fields: List[Span],
+) -> bool {
+    for i in 0u64 .. list.len(fields) {
+        let f = fields[i]
+        let part = string.slice(s, f.lo, f.hi)
+        let known = map.update(
+            mut a,
+            ordinals[i],
+            scoped fn(mut old: Value) {
+                if let Input(mut t) = old {
+                    string.clear(mut t)
+                    string.push(mut t, part)
+                } else {
+                    old = Input(string.from(part))
+                }
+            },
+        )
+        if option.is_none(known) {
+            return false
+        }
+    }
+    true
+}
+
+fn substitute(
+    mut v: Machine,
+    mut patterns: List[sd.Matcher],
+    n: u64,
+    global: bool,
+) -> Result[Value, String] {
     if n != 2 && n != 3 {
         return Error("substitution requires two or three arguments")
     }
-    let target: Operand = if n == 3 {
-        pop(mut v)
-    } else {
-        ColumnRef(0)
+    let base = list.len(v.stack) - n
+    if n == 2 {
+        list.push(mut v.stack, ColumnRef(0))
     }
-    let rep = sd.replacement(display(evaluate(mut v)), Extended)
-    let pattern = pop(mut v)
-    let s = display(value(mut v, target))
-    let mut out = string.new()
+    settle(mut v, mut patterns, base + 1)
+    settle(mut v, mut patterns, base + 2)
+    let rep = sd.replacement(display_at(v, base + 1), Extended)
     let limit = if global {
         0u64
     } else {
         1u64
     }
-    let count = if let Regex(i) = pattern {
-        sd.rewrite(mut v.patterns[i], rep, s, 0, limit, mut out)
-    } else {
-        let mut m = sd.compile(display(value(mut v, pattern)), Extended, false)?
-        sd.rewrite(mut m, rep, s, 0, limit, mut out)
+    let mut out = string.new()
+    let i = pattern_at(mut v, mut patterns, base)?
+    let count = match text_at(v, base + 2) {
+        Some(s) => sd.rewrite(mut patterns[i], rep, s, 0, limit, mut out),
+        None => sd.rewrite(mut patterns[i], rep, display_at(v, base + 2), 0, limit, mut out)
     }
+    let target = pop(mut v)
     if count > 0 {
         assign(mut v, target, Str(take out))?
+    }
+    if n == 3 {
+        push(mut v, Missing)
     }
     Ok(scalar(count))
 }
 
-fn call(mut v: Machine, f: Builtin, n: u64) -> Result[Value, String] {
-    if f == Split {
-        return split_call(mut v, n)
+/// The position of the pattern an operand is or spells.
+fn pattern_at(mut v: Machine, mut patterns: List[sd.Matcher], k: u64) -> Result[u64, String] {
+    if let Regex(i) = v.stack[k] {
+        return Ok(i)
     }
-    if f == Sub || f == Gsub {
-        return substitute(mut v, n, f == Gsub)
-    }
-    if f == Length && n == 0 {
-        return Ok(scalar(string.scalar_count(v.line)))
-    }
-    if n == 0 {
-        return Error("missing function argument")
-    }
-    let args = collect(mut v, n)
+    let source = display_at(v, k)
+    computed(mut v, mut patterns, take source)
+}
+
+/// Runs a function on its operands at base, all but Split, Sub and Gsub.
+fn apply(v: Machine, f: Builtin, base: u64, n: u64) -> Result[Value, String] {
     if f == Sprintf {
-        return Ok(Str(format(args)?))
+        let mut out = string.new()
+        format(v, base, mut out)?
+        return Ok(Str(take out))
     }
     if f == Int {
-        return Ok(Numeric(float.trunc(numeric(args[0]))))
+        return Ok(Numeric(float.trunc(number_at(v, base))))
     }
-    let s = display(args[0])
+    match text_at(v, base) {
+        Some(s) => text_call(v, f, s, base, n),
+        None => text_call(v, f, display_at(v, base), base, n)
+    }
+}
+
+fn text_call(v: Machine, f: Builtin, s: String, base: u64, n: u64) -> Result[Value, String] {
     if f == Length {
         return Ok(scalar(string.scalar_count(s)))
     }
@@ -105,218 +152,303 @@ fn call(mut v: Machine, f: Builtin, n: u64) -> Result[Value, String] {
         return Error("missing string function argument")
     }
     if f == Index {
-        let hit = match string.find(s, 0, display(args[1])) {
-            Some(lo) => 1 + string.scalar_count(string.slice(s, 0, lo)),
-            None => 0u64,
+        let hit = match text_at(v, base + 1) {
+            Some(t) => string.find(s, 0, t),
+            None => string.find(s, 0, display_at(v, base + 1))
         }
-        return Ok(scalar(hit))
+        return Ok(scalar(
+            match hit {
+                Some(lo) => 1 + string.scalar_count(string.slice(s, 0, lo)),
+                None => 0u64
+            },
+        ))
     }
     let count = if n == 2 {
-        string.byte_len(s)
+        std.float.INFINITY
     } else {
-        natural(numeric(args[2]))
+        number_at(v, base + 2)
     }
-    Ok(Str(cut(s, natural(numeric(args[1])), count)))
+    Ok(Str(string.from(cut(s, number_at(v, base + 1), count))))
 }
 
-fn binary_eval(mut v: Machine, op: Binary) -> Result[Value, String] {
-    let rhs = pop(mut v)
-    let lhs = evaluate(mut v)
-    if op == Member {
-        let Variable(i) = rhs else {
-            return Error("expected an array")
-        }
-        let present = if let Some(_) = map.get(v.arrays[i], display(lhs)) {
-            true
-        } else {
-            false
-        }
-        return Ok(boolean(present))
-    }
-    if op == Match || op == NoMatch {
-        let s = display(lhs)
-        let hit = if let Regex(i) = rhs {
-            sd.matches(mut v.patterns[i], s)
-        } else {
-            let mut m = sd.compile(display(value(mut v, rhs)), Extended, false)?
-            sd.matches(mut m, s)
-        }
-        return Ok(boolean(hit == (op == Match)))
-    }
-    compute(op, lhs, value(mut v, rhs))
-}
-
-fn print(mut v: Machine, n: u64, formatted: bool, mut out: String) -> Result[(), String] {
-    if formatted {
-        string.push(mut out, format(collect(mut v, n))?)
-        return Ok(())
-    }
-    if n == 0 {
-        string.push(mut out, v.line)
+/// Replaces a function's operands with its result.
+fn call(mut v: Machine, mut patterns: List[sd.Matcher], f: Builtin, n: u64) -> Result[(), String] {
+    let x = if f == Split {
+        split_call(mut v, mut patterns, n)?
+    } else if f == Sub || f == Gsub {
+        substitute(mut v, mut patterns, n, f == Gsub)?
+    } else if f == Length && n == 0 {
+        scalar(string.scalar_count(v.line))
+    } else if n == 0 {
+        return Error("missing function argument")
     } else {
-        let args = collect(mut v, n)
-        let sep = display(v.vars[OFS])
-        for i in 0u64 .. n {
-            if i != 0 {
-                string.push(mut out, sep)
-            }
-            string.push(mut out, display(args[i]))
+        let base = list.len(v.stack) - n
+        for k in base .. base + n {
+            settle(mut v, mut patterns, k)
         }
+        apply(v, f, base, n)?
     }
-    string.push(mut out, display(v.vars[ORS]))
+    reply(mut v, n, take x)
     Ok(())
 }
 
-fn numeric_operand(code: List[Op], next: u64, end: u64) -> bool {
-    let mut pc = next
-    if pc < end {
-        if let Load = code[pc] {
-            pc += 1
+/// Whether the two top operands stand in a relation.
+fn holds(mut v: Machine, mut patterns: List[sd.Matcher], op: Binary) -> Result[bool, String] {
+    let rhs = list.len(v.stack) - 1
+    let lhs = rhs - 1
+    settle(mut v, mut patterns, lhs)
+    if op == Member {
+        let Variable(i) = v.stack[rhs] else {
+            return Error("expected an array")
         }
-    }
-    if pc >= end {
-        return false
-    }
-    match code[pc] {
-        Assign(Some(_))
-            | BinaryOp(Add)
-            | BinaryOp(Subtract)
-            | BinaryOp(Divide)
-            | BinaryOp(Multiply)
-            | BinaryOp(Modulo)
-            | BinaryOp(Power)
-            | Negate
-            | Positive => true,
-        Number(_) => {
-            if pc + 1 >= end {
-                return false
-            }
-            match code[pc + 1] {
-                BinaryOp(EqualTo)
-                    | BinaryOp(Unequal)
-                    | BinaryOp(GreaterThan)
-                    | BinaryOp(AtLeast)
-                    | BinaryOp(LessThan)
-                    | BinaryOp(AtMost) => true,
-                BinaryOp(
-                    Add
-                        | Subtract
-                        | Multiply
-                        | Divide
-                        | Modulo
-                        | Power
-                        | Match
-                        | NoMatch
-                        | Concat
-                        | Member,
-                )
-                    | Number(_)
-                    | Text(_)
-                    | Pattern(_)
-                    | Var(_)
-                    | Field
-                    | Column(_)
-                    | Element(_)
-                    | Negate
-                    | Positive
-                    | Not
-                    | Boolean
-                    | Inc(_, _)
-                    | Assign(_)
-                    | Jump(_)
-                    | Unless(_)
-                    | Short(_, _)
-                    | Print(_, _)
-                    | Call(_, _)
-                    | Load
-                    | Discard
-                    | Keys(_)
-                    | NextKey(_, _)
-                    | NextRecord => false,
-            }
-        },
-        BinaryOp(
-            EqualTo
-                | Unequal
-                | LessThan
-                | AtMost
-                | GreaterThan
-                | AtLeast
-                | Match
-                | NoMatch
-                | Concat
-                | Member,
+        return Ok(
+            match text_at(v, lhs) {
+                Some(key) => std.map.contains(v.arrays[i], key),
+                None => std.map.contains(v.arrays[i], display_at(v, lhs))
+            },
         )
-            | Assign(None)
-            | Text(_)
-            | Pattern(_)
-            | Var(_)
-            | Field
-            | Column(_)
-            | Element(_)
-            | Not
-            | Boolean
-            | Inc(_, _)
-            | Jump(_)
-            | Unless(_)
-            | Short(_, _)
-            | Print(_, _)
-            | Call(_, _)
-            | Load
-            | Discard
-            | Keys(_)
-            | NextKey(_, _)
-            | NextRecord => false,
+    }
+    if op == Match || op == NoMatch {
+        let i = pattern_at(mut v, mut patterns, rhs)?
+        let hit = match text_at(v, lhs) {
+            Some(s) => sd.matches(mut patterns[i], s),
+            None => sd.matches(mut patterns[i], display_at(v, lhs))
+        }
+        return Ok(hit == (op == Match))
+    }
+    settle(mut v, mut patterns, rhs)
+    Ok(relation(op, compare_at(v, lhs, rhs)))
+}
+
+/// Joins the two top operands, appending to the first when nothing else holds it.
+fn concat(mut v: Machine, mut patterns: List[sd.Matcher]) {
+    let rhs = list.len(v.stack) - 1
+    let lhs = rhs - 1
+    settle(mut v, mut patterns, lhs)
+    settle(mut v, mut patterns, rhs)
+    let mut s = if let Immediate(Str(mut t)) = v.stack[lhs] {
+        take_text(mut t)
+    } else {
+        display_at(v, lhs)
+    }
+    push_at(mut s, v, rhs)
+    reply(mut v, 2, Str(take s))
+}
+
+fn take_text(mut s: String) -> String {
+    replace(mut s, "")
+}
+
+fn print(mut v: Machine, mut patterns: List[sd.Matcher], n: u64, mut out: String) {
+    if n == 0 {
+        string.push(mut out, v.line)
+    } else {
+        let base = list.len(v.stack) - n
+        for k in base .. base + n {
+            if k != base {
+                push_value(mut out, v.vars[OFS])
+            }
+            settle(mut v, mut patterns, k)
+            push_at(mut out, v, k)
+        }
+        list.truncate(mut v.stack, base)
+    }
+    push_value(mut out, v.vars[ORS])
+}
+
+fn step(x: f64, up: bool) -> f64 {
+    if up {
+        x + 1.0
+    } else {
+        x - 1.0
     }
 }
 
-fn increment_cell(mut a: Map[String, Value], take key: String, up: bool, post: bool) -> Value {
-    let x = map.update_or_insert(
+/// Steps an array element, returning its number from before.
+fn increment_cell(mut a: Map[String, Value], key: String, up: bool) -> f64 {
+    let known = map.update(
         mut a,
-        take key,
-        Numeric(0.0),
+        key,
         scoped fn(mut old: Value) -> f64 {
             let before = numeric(old)
-            let after = if up {
-                before + 1.0
-            } else {
-                before - 1.0
-            }
-            old = Numeric(after)
+            old = Numeric(step(before, up))
+            before
+        },
+    )
+    if let Some(before) = known {
+        return before
+    }
+    map.insert(mut a, string.from(key), Numeric(step(0.0, up)))
+    0.0
+}
+
+fn assign_cell(mut a: Map[String, Value], key: String, b: Binary, y: f64) -> Result[f64, String] {
+    let known = map.update(
+        mut a,
+        key,
+        scoped fn(mut old: Value) -> Result[f64, String] {
+            let x = compute(b, numeric(old), y)?
+            old = Numeric(x)
+            Ok(x)
+        },
+    )
+    if let Some(take updated) = known {
+        return take updated
+    }
+    let x = compute(b, 0.0, y)?
+    map.insert(mut a, string.from(key), Numeric(x))
+    Ok(x)
+}
+
+/// Whether the next instruction only drops the value about to be made.
+fn unused(code: List[Op], mut pc: u64) -> bool {
+    if let Discard = code[pc] {
+        pc += 1
+        return true
+    }
+    false
+}
+
+fn increment(
+    code: List[Op],
+    mut pc: u64,
+    mut v: Machine,
+    mut patterns: List[sd.Matcher],
+    up: bool,
+    post: bool,
+) -> Result[(), String] {
+    let top = list.len(v.stack) - 1
+    let before = if let Cell(i, key) = v.stack[top] {
+        increment_cell(mut v.arrays[i], key, up)
+    } else {
+        settle(mut v, mut patterns, top)
+        let old = number_at(v, top)
+        let dest = pop(mut v)
+        put(mut v, dest, Numeric(step(old, up)))?
+        push(mut v, Missing)
+        old
+    }
+    if unused(code, mut pc) {
+        let _ = pop(mut v)
+    } else {
+        v.stack[top] = Immediate(Numeric(
             if post {
                 before
             } else {
-                after
-            }
-        },
-    )
-    Numeric(x)
+                step(before, up)
+            },
+        ))
+    }
+    Ok(())
 }
 
-fn assign_cell(
-    mut a: Map[String, Value],
-    key: String,
-    b: Binary,
-    rhs: Value,
-) -> Result[Value, String] {
-    let updated = map.update(
-        mut a,
-        key,
-        scoped fn(mut old: Value) -> Result[Value, String] {
-            let x = compute(b, old, rhs)?
-            old = clone(x)
-            Ok(take x)
-        },
-    )
-    match take updated {
-        Some(Ok(take x)) => Ok(take x),
-        Some(Error(e)) => Error(e),
-        None => {
-            let x = compute(b, Missing, rhs)?
-            map.insert(mut a, string.from(key), clone(x))
-            Ok(take x)
-        },
+/// Assigns, taking the short way for variables that nothing else follows.
+fn put(mut v: Machine, dest: Operand, take x: Value) -> Result[(), String] {
+    if let Variable(i) = dest {
+        if i > ORS {
+            v.vars[i] = take x
+            return Ok(())
+        }
     }
+    assign(mut v, dest, take x)
+}
+
+/// Stores the top operand in the one below it.
+fn store(
+    code: List[Op],
+    mut pc: u64,
+    mut v: Machine,
+    mut patterns: List[sd.Matcher],
+) -> Result[(), String] {
+    let x = evaluate(mut v, mut patterns)
+    let dest = pop(mut v)
+    if !unused(code, mut pc) {
+        push(mut v, clone(x))
+    }
+    put(mut v, dest, take x)
+}
+
+/// Combines the top operand into the one below it.
+fn update(
+    code: List[Op],
+    mut pc: u64,
+    mut v: Machine,
+    mut patterns: List[sd.Matcher],
+    b: Binary,
+) -> Result[(), String] {
+    let top = list.len(v.stack) - 1
+    settle(mut v, mut patterns, top)
+    let y = number_at(v, top)
+    let _ = pop(mut v)
+    let dest = pop(mut v)
+    let x = match dest {
+        Cell(i, key) => assign_cell(mut v.arrays[i], key, b, y)?,
+        Variable(i) => {
+            let x = compute(b, numeric(v.vars[i]), y)?
+            put(mut v, dest, Numeric(x))?
+            x
+        },
+        ColumnRef(i) => {
+            let x = compute(b, input_number(column(v, i)), y)?
+            assign(mut v, dest, Numeric(x))?
+            x
+        },
+        Immediate(_) | Regex(_) => return Error("expected an assignable expression"),
+    }
+    if !unused(code, mut pc) {
+        push(mut v, Numeric(x))
+    }
+    Ok(())
+}
+
+/// Appends the top operand to the variable holding the text below it, for `s = s x`.
+fn append(code: List[Op], mut pc: u64, mut v: Machine, mut patterns: List[sd.Matcher]) -> bool {
+    let top = list.len(v.stack) - 1
+    let Assign(None) = code[pc] else {
+        return false
+    }
+    let Discard = code[pc + 1] else {
+        return false
+    }
+    if top < 2 {
+        return false
+    }
+    let Variable(i) = v.stack[top - 1] else {
+        return false
+    }
+    let Variable(dest) = v.stack[top - 2] else {
+        return false
+    }
+    if i != dest || i <= ORS {
+        return false
+    }
+    settle(mut v, mut patterns, top)
+    if let Variable(same) = v.stack[top] {
+        if same == i {
+            return false
+        }
+    }
+    let mut s = string.new()
+    match v.vars[i] {
+        Str(mut t) | Input(mut t) => {
+            s = take_text(mut t)
+        },
+        Missing | Numeric(_) => return false,
+    }
+    push_at(mut s, v, top)
+    v.vars[i] = Str(take s)
+    list.truncate(mut v.stack, top - 2)
+    pc += 2
+    true
+}
+
+/// Whether the top operand, which it drops, is true.
+fn condition(mut v: Machine, mut patterns: List[sd.Matcher]) -> bool {
+    let top = list.len(v.stack) - 1
+    settle(mut v, mut patterns, top)
+    let x = truth_at(v, top)
+    list.truncate(mut v.stack, top)
+    x
 }
 
 fn execute(
@@ -324,6 +456,7 @@ fn execute(
     rules: List[Rule],
     phase: Phase,
     mut v: Machine,
+    mut patterns: List[sd.Matcher],
     mut out: String,
 ) -> Result[(), String] {
     for rule in rules {
@@ -336,126 +469,128 @@ fn execute(
             pc += 1
             match op {
                 Var(i) => list.push(mut v.stack, Variable(i)),
-                Column(i) => {
-                    if i != 0 && i <= list.len(v.fields) && numeric_operand(code, pc, rule.stop) {
-                        let f = v.fields[i - 1]
-                        if let Some(x) = parse_number(string.slice(v.line, f.lo, f.hi)) {
-                            push(mut v, Numeric(x))
-                            continue
-                        }
-                    }
-                    list.push(mut v.stack, ColumnRef(i))
-                },
+                Column(i) => list.push(mut v.stack, ColumnRef(i)),
                 Number(x) => push(mut v, Numeric(x)),
                 Text(s) => push(mut v, Str(string.from(s))),
                 Pattern(i) => list.push(mut v.stack, Regex(i)),
                 Field => {
-                    let i = natural(numeric(evaluate(mut v)))
-                    list.push(mut v.stack, ColumnRef(i))
+                    let top = list.len(v.stack) - 1
+                    settle(mut v, mut patterns, top)
+                    let i = natural(number_at(v, top))
+                    v.stack[top] = ColumnRef(i)
                 },
                 Element(i) => {
-                    let key = display(evaluate(mut v))
-                    list.push(mut v.stack, Cell(i, take key))
-                },
-                Inc(up, post) => {
-                    let dest = pop(mut v)
-                    match dest {
-                        Cell(i, take key) => {
-                            push(mut v, increment_cell(mut v.arrays[i], take key, up, post))
-                        },
-                        Immediate(_) | Variable(_) | ColumnRef(_) | Regex(_) => {
-                            let before = numeric(value(mut v, dest))
-                            let after = if up {
-                                before + 1.0
-                            } else {
-                                before - 1.0
-                            }
-                            assign(mut v, dest, Numeric(after))?
-                            push(
-                                mut v,
-                                Numeric(
-                                    if post {
-                                        before
-                                    } else {
-                                        after
-                                    },
-                                ),
-                            )
-                        },
+                    let top = list.len(v.stack) - 1
+                    settle(mut v, mut patterns, top)
+                    let key = if let Immediate(Str(mut s)) = v.stack[top] {
+                        take_text(mut s)
+                    } else {
+                        display_at(v, top)
                     }
+                    v.stack[top] = Cell(i, take key)
                 },
-                Assign(operation) => {
-                    let rhs = evaluate(mut v)
-                    let dest = pop(mut v)
-                    if let Some(b) = operation {
-                        match dest {
-                            Cell(i, key) => {
-                                push(mut v, assign_cell(mut v.arrays[i], key, b, rhs)?)
-                            },
-                            Variable(i) => {
-                                if i > ORS {
-                                    let x = compute(b, clone(v.vars[i]), rhs)?
-                                    v.vars[i] = clone(x)
-                                    push(mut v, take x)
-                                } else {
-                                    let x = compute(b, value(mut v, Variable(i)), rhs)?
-                                    assign(mut v, Variable(i), clone(x))?
-                                    push(mut v, take x)
-                                }
-                            },
-                            Immediate(_) | ColumnRef(_) | Regex(_) => {
-                                let x = compute(b, value(mut v, dest), rhs)?
-                                assign(mut v, dest, clone(x))?
-                                push(mut v, take x)
-                            },
+                Inc(up, post) => increment(code, mut pc, mut v, mut patterns, up, post)?,
+                Assign(Some(b)) => update(code, mut pc, mut v, mut patterns, b)?,
+                Assign(None) => store(code, mut pc, mut v, mut patterns)?,
+                BinaryOp(b) => {
+                    if b == Concat {
+                        if !append(code, mut pc, mut v, mut patterns) {
+                            concat(mut v, mut patterns)
+                        }
+                        continue
+                    }
+                    let rhs = list.len(v.stack) - 1
+                    if arithmetic(b) {
+                        settle(mut v, mut patterns, rhs - 1)
+                        settle(mut v, mut patterns, rhs)
+                        let x = compute(b, number_at(v, rhs - 1), number_at(v, rhs))?
+                        reply(mut v, 2, Numeric(x))
+                        continue
+                    }
+                    let hit = holds(mut v, mut patterns, b)?
+                    if let Unless(end) = code[pc] {
+                        list.truncate(mut v.stack, rhs - 1)
+                        pc = if hit {
+                            pc + 1
+                        } else {
+                            end
                         }
                     } else {
-                        let x = take rhs
-                        assign(mut v, dest, clone(x))?
-                        push(mut v, take x)
+                        reply(mut v, 2, boolean(hit))
                     }
                 },
-                BinaryOp(b) => {
-                    let x = binary_eval(mut v, b)?
-                    push(mut v, take x)
+                WithNumber(b, y) => {
+                    let top = list.len(v.stack) - 1
+                    settle(mut v, mut patterns, top)
+                    if arithmetic(b) {
+                        let x = compute(b, number_at(v, top), y)?
+                        v.stack[top] = Immediate(Numeric(x))
+                        continue
+                    }
+                    let hit = relation(
+                        b,
+                        match comparable_at(v, top) {
+                            Some(x) => compare_numbers(x, y),
+                            None => order.compare(display_at(v, top), display(Numeric(y)))
+                        },
+                    )
+                    if let Unless(end) = code[pc] {
+                        list.truncate(mut v.stack, top)
+                        pc = if hit {
+                            pc + 1
+                        } else {
+                            end
+                        }
+                    } else {
+                        v.stack[top] = Immediate(boolean(hit))
+                    }
                 },
                 Negate => {
-                    let x = evaluate(mut v)
-                    push(mut v, Numeric(-numeric(x)))
+                    let top = list.len(v.stack) - 1
+                    settle(mut v, mut patterns, top)
+                    let x = -number_at(v, top)
+                    v.stack[top] = Immediate(Numeric(x))
                 },
                 Positive => {
-                    let x = evaluate(mut v)
-                    push(mut v, Numeric(numeric(x)))
+                    let top = list.len(v.stack) - 1
+                    settle(mut v, mut patterns, top)
+                    let x = number_at(v, top)
+                    v.stack[top] = Immediate(Numeric(x))
                 },
                 Not => {
-                    let x = evaluate(mut v)
-                    push(mut v, boolean(!truth(x)))
+                    let x = condition(mut v, mut patterns)
+                    push(mut v, boolean(!x))
                 },
                 Boolean => {
-                    let x = evaluate(mut v)
-                    push(mut v, boolean(truth(x)))
+                    let x = condition(mut v, mut patterns)
+                    push(mut v, boolean(x))
                 },
                 Jump(end) => {
                     pc = end
                 },
                 Unless(end) => {
-                    if !truth(evaluate(mut v)) {
+                    if !condition(mut v, mut patterns) {
                         pc = end
                     }
                 },
                 Short(test, end) => {
-                    if truth(evaluate(mut v)) == test {
+                    if condition(mut v, mut patterns) == test {
                         pc = end
                         push(mut v, boolean(test))
                     }
                 },
-                Print(formatted, n) => print(mut v, n, formatted, mut out)?,
-                Call(f, n) => {
-                    let x = call(mut v, f, n)?
-                    push(mut v, take x)
+                Print(true, n) => {
+                    let base = list.len(v.stack) - n
+                    for k in base .. base + n {
+                        settle(mut v, mut patterns, k)
+                    }
+                    format(v, base, mut out)?
+                    list.truncate(mut v.stack, base)
                 },
+                Print(false, n) => print(mut v, mut patterns, n, mut out),
+                Call(f, n) => call(mut v, mut patterns, f, n)?,
                 Load => {
-                    let x = evaluate(mut v)
+                    let x = evaluate(mut v, mut patterns)
                     push(mut v, take x)
                 },
                 Discard => {
@@ -475,7 +610,7 @@ fn execute(
                         let _ = list.pop(mut v.loops)
                         pc = end
                     } else {
-                        v.vars[i] = input_value(v.loops[depth].keys[pos])
+                        v.vars[i] = Input(take_text(mut v.loops[depth].keys[pos]))
                         v.loops[depth].pos += 1
                     }
                 },
@@ -490,7 +625,7 @@ fn execute(
 }
 
 pub fn begin(mut p: Program, mut out: String) -> Result[(), String] {
-    execute(p.code, p.rules, Begin, mut p.vm, mut out)
+    execute(p.code, p.rules, Begin, mut p.vm, mut p.patterns, mut out)
 }
 
 pub fn record(mut p: Program, line: String, mut out: String) -> Result[(), String] {
@@ -499,11 +634,11 @@ pub fn record(mut p: Program, line: String, mut out: String) -> Result[(), Strin
     p.vm.vars[NR] = Numeric(nr)
     p.vm.vars[FNR] = Numeric(fnr)
     set_record(mut p.vm, line)
-    execute(p.code, p.rules, Record, mut p.vm, mut out)
+    execute(p.code, p.rules, Record, mut p.vm, mut p.patterns, mut out)
 }
 
 pub fn finish(mut p: Program, mut out: String) -> Result[(), String] {
-    execute(p.code, p.rules, End, mut p.vm, mut out)
+    execute(p.code, p.rules, End, mut p.vm, mut p.patterns, mut out)
 }
 
 pub fn needs_input(p: Program) -> bool {
