@@ -12,10 +12,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/term",
                 major: 1,
-                root: "sha256:ec7d3fccd1ca936f7e6bb3f4723d84e1a8218df5943adc986a9bf1ae19e0d513",
+                root: "sha256:a01ea41d0ac3d86ff3698c1a12d29ac74e201376d1bd14fa4e717226d1f45499",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/term",
-                    rev: "3d6011c09d8b16df681527265cf466ec97f96a19",
+                    rev: "8c9d397ac532777cb5f7d94396e3866fa133a71f",
                 ),
                 authority: [],
             ),

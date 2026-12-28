@@ -57,12 +57,22 @@ fn split_words_tabs_and_scalars() {
 
 @test
 fn display_columns_across_scalar_boundaries() {
-    let data = string.as_bytes("a界é🐏\nx")
-    for i in 0u64 .. list.len(data) + 1 {
-        let mut s = start(LONGEST | CHARS)
-        add(mut s, list.slice(data, 0, i))
-        add(mut s, list.slice(data, i, list.len(data)))
-        let c = finish(s)
-        assert(c.max_line == 6 && c.chars == 7)
+    // The last case cuts a scalar short: its bytes take no column.
+    let run = "0123456789abcdef 0123456789abcdef ~~~~~~"
+    let cases: List[
+        (Bytes, u64, u64),
+    ] = [
+        (clone(string.as_bytes("a界é🐏\nx")), 6, 7),
+        (clone(string.as_bytes("\(run)界\t\(run)é\n\(run)\(run)\x7f\n")), 89, 166),
+        (b"\n\xe7 0123456789abcdef0123456789abcdef\x95\x8c", 33, 35),
+    ]
+    for (data, columns, chars) in cases {
+        for i in 0u64 .. list.len(data) + 1 {
+            let mut s = start(LONGEST | CHARS)
+            add(mut s, list.slice(data, 0, i))
+            add(mut s, list.slice(data, i, list.len(data)))
+            let c = finish(s)
+            assert(c.max_line == columns && c.chars == chars)
+        }
     }
 }
