@@ -5,7 +5,7 @@ fn as_float(n: u64) -> f64 {
 }
 
 fn natural(x: f64) -> u64 {
-    let v: Result[u64, FloatError] = float.to_int(float.trunc(x))
+    let v: Result[u64, FloatError] = float.to_int(x)
     match v {
         Ok(n) => n,
         Error(_) => 0
@@ -44,7 +44,13 @@ fn parse_number(s: String) -> Option[f64] {
     if let Some(x) = short_decimal(b, 0, list.len(b)) {
         return Some(x)
     }
-    match std.float.parse64(t) {
+    // A float literal has no plus sign.
+    let from = if b[0] == b'+' && byte(b, 1) != b'-' {
+        1u64
+    } else {
+        0
+    }
+    match std.float.parse64(string.slice(t, from, list.len(b))) {
         Ok(n) => Some(n),
         Error(_) => None
     }
@@ -97,6 +103,17 @@ fn scalars_end(s: String, n: u64) -> u64 {
     let size = list.len(b)
     let mut i = 0u64
     let mut left = n
+    while left != 0 && size - i >= 32 {
+        let block: Simd[u8, 32] = list.lanes(b, i)
+        // How many bytes from here on are each a scalar.
+        let run: u64 = int.widen(int.trailing_zeros(simd.bitmask(block) | (1 << 32)))
+        let taken = order.min(run, left)
+        if taken == 0 {
+            break
+        }
+        i += taken
+        left -= taken
+    }
     while left != 0 && i < size {
         let c = b[i]
         i += if c < 0x80 {
@@ -113,11 +130,11 @@ fn scalars_end(s: String, n: u64) -> u64 {
     i
 }
 
-/// At most count scalars from the one at position first, where the text starts at one.
-fn cut(s: String, first: f64, count: f64) -> View[String] in s {
+/// Where at most count scalars from the one at position first are, where the text starts at one.
+fn cut(s: String, first: f64, count: f64) -> Span {
     let size = string.byte_len(s)
-    let rest = string.slice(s, scalars_end(s, clamp(first - 1.0, size)), size)
-    string.slice(rest, 0, scalars_end(rest, clamp(count, size)))
+    let lo = scalars_end(s, clamp(first - 1.0, size))
+    Span(lo, hi: lo + scalars_end(string.slice(s, lo, size), clamp(count, size)))
 }
 
 fn clamp(x: f64, limit: u64) -> u64 {
@@ -284,7 +301,8 @@ fn push_whole(mut out: String, x: f64) {
 
 fn push_number(mut out: String, x: f64) {
     if float.eq(x, float.trunc(x)) && float.le(float.abs(x), WHOLE) {
-        push_whole(mut out, x)
+        // A whole number has no sign when it is zero.
+        push_whole(mut out, x + 0.0)
     } else {
         string.push(mut out, general(x, 6, false, false))
     }
@@ -335,28 +353,52 @@ fn relation(op: Binary, cmp: Order) -> bool {
     }
 }
 
+/// Every whole number up to here is an f64.
+const MOST_EXACT: u64 = 1 << 53
+
+/// The remainder of a division, which takes the sign of x.
+fn modulo(x: f64, y: f64) -> f64 {
+    let a = natural(x)
+    let b = natural(y)
+    if a != 0
+        && b != 0
+        && a <= MOST_EXACT
+        && b <= MOST_EXACT
+        && float.eq(as_float(a), x)
+        && float.eq(as_float(b), y) {
+        return as_float(a % b)
+    }
+    std.float.fmod(x, y)
+}
+
 fn compute(op: Binary, x: f64, y: f64) -> Result[f64, String] {
-    if (op == Divide || op == Modulo) && float.eq(y, 0.0) {
+    if op == Add {
+        Ok(x + y)
+    } else if op == Subtract {
+        Ok(x - y)
+    } else if op == Multiply {
+        Ok(x * y)
+    } else {
+        divide(op, x, y)
+    }
+}
+
+/// The operators that take longer than a call, or fail.
+fn divide(op: Binary, x: f64, y: f64) -> Result[f64, String] {
+    if op == Power {
+        return Ok(std.float.pow(x, y))
+    }
+    if op != Divide && op != Modulo {
+        return Error("invalid operator")
+    }
+    if float.eq(y, 0.0) {
         return Error("division by zero")
     }
     Ok(
-        match op {
-            Add => x + y,
-            Subtract => x - y,
-            Multiply => x * y,
-            Divide => x / y,
-            Modulo => std.float.fmod(x, y),
-            Power => std.float.pow(x, y),
-            EqualTo
-                | Unequal
-                | LessThan
-                | AtMost
-                | GreaterThan
-                | AtLeast
-                | Match
-                | NoMatch
-                | Concat
-                | Member => return Error("invalid operator"),
+        if op == Divide {
+            x / y
+        } else {
+            modulo(x, y)
         },
     )
 }

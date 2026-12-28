@@ -2,7 +2,9 @@ type Kind: key = Word | Decimal | Quoted | Regexp | Symbol | Eof
 
 type Token {
     kind: Kind,
-    text: String
+    text: String,
+    // Whether a parenthesis follows a word at once.
+    called: bool,
 }
 
 fn at(s: String, i: u64) -> char {
@@ -193,15 +195,21 @@ fn lex(s: String) -> Result[List[Token], String] {
         }
         if c == '\n' {
             if !list.is_empty(tokens) {
-                let prev = tokens[list.len(tokens) - 1].text
-                if prev != "," && prev != "&&" && prev != "||" && prev != "(" {
-                    list.push(mut tokens, Token(kind: Symbol, text: ";"))
+                let last = tokens[list.len(tokens) - 1]
+                let prev = view last.text
+                if last.kind != Symbol
+                    || (prev != "," && prev != "&&" && prev != "||" && prev != "(") {
+                    list.push(mut tokens, Token(kind: Symbol, text: "\n", called: false))
                     operand = true
                 }
             }
             continue
         }
         if std.char.is_ascii_whitespace(c) {
+            continue
+        }
+        if c == '\\' && at(s, i) == '\n' {
+            i += 1
             continue
         }
         if c == '"' || (c == '/' && operand) {
@@ -215,6 +223,7 @@ fn lex(s: String) -> Result[List[Token], String] {
                         Regexp
                     },
                     text: take text,
+                    called: false,
                 ),
             )
             operand = false
@@ -253,12 +262,19 @@ fn lex(s: String) -> Result[List[Token], String] {
         }
         let text = string.slice(s, start, i)
         operand = if kind == Word {
-            text == "print" || text == "printf" || text == "else"
+            text == "print"
+                || text == "printf"
+                || text == "else"
+                || text == "return"
+                || text == "do"
         } else {
             kind == Symbol && text != ")" && text != "]" && text != "++" && text != "--"
         }
-        list.push(mut tokens, Token(kind, text: string.from(text)))
+        list.push(
+            mut tokens,
+            Token(kind, text: string.from(text), called: kind == Word && at(s, i) == '('),
+        )
     }
-    list.push(mut tokens, Token(kind: Eof, text: ""))
+    list.push(mut tokens, Token(kind: Eof, text: "", called: false))
     Ok(take tokens)
 }

@@ -14,6 +14,12 @@ const OFS: u64 = 4
 
 const ORS: u64 = 5
 
+const RSTART: u64 = 6
+
+const RLENGTH: u64 = 7
+
+const SUBSEP: u64 = 8
+
 type Span: key {
     lo: u64,
     hi: u64
@@ -33,16 +39,47 @@ type Separator =
     | Class(ByteSet, bool)
     | Expression(sd.Matcher)
 
-type Operand = Immediate(Value) | Variable(u64) | Cell(u64, String) | ColumnRef(u64) | Regex(u64)
+/// A value on the stack, or where it is. Part is a range of the record.
+type Operand =
+    Immediate(Value)
+    | Variable(u64)
+    | Cell(u64, String)
+    | ColumnRef(u64)
+    | Part(Span)
+    | Regex(u64)
 
 type Iter {
     keys: List[String],
     pos: u64
 }
 
+/// A call under way: where it returns to, and how many loops over keys were open before it.
+type Frame: plain {
+    function: u64,
+    resume: u64,
+    stop: u64,
+    loops: u64
+}
+
+/// The array a parameter named before a call, and whether the call made one of its own.
+type Binding: plain {
+    table: u64,
+    owned: bool
+}
+
 type Machine {
     vars: List[Value],
     arrays: List[Map[String, Value]],
+    // The array each variable names.
+    tables: List[u64],
+    // The arrays that no variable names.
+    unnamed: List[u64],
+    frames: List[Frame],
+    // The values and arrays that parameters had before the calls under way.
+    saved: List[Value],
+    bindings: List[Binding],
+    exited: bool,
+    status: f64,
     stack: List[Operand],
     loops: List[Iter],
     line: String,
@@ -55,6 +92,11 @@ type Machine {
     replacement_source: String,
     field_limit: u64,
     sep: Separator,
+    // The last text split at, and what it separates unless it is an expression.
+    delimiter: String,
+    parting: Option[Separator],
+    spare_text: String,
+    parts: List[Span],
     computed: Map[String, u64],
     ordinals: List[String],
 }
@@ -62,6 +104,7 @@ type Machine {
 pub opaque type Program {
     code: List[Op],
     rules: List[Rule],
+    functions: List[Function],
     names: Map[String, u64],
     vm: Machine,
     patterns: List[sd.Matcher],
@@ -256,6 +299,17 @@ fn column(v: Machine, i: u64) -> View[String] in v {
     string.slice(v.line, f.lo, f.hi)
 }
 
+/// Where in the record a field is.
+fn column_span(v: Machine, i: u64) -> Span {
+    if i == 0 {
+        return Span(lo: 0, hi: string.byte_len(v.line))
+    }
+    if i > list.len(v.fields) {
+        return Span(lo: 0, hi: 0)
+    }
+    v.fields[i - 1]
+}
+
 fn edit_fields(mut v: Machine, count: u64, index: u64, text: String) {
     let mut line = replace(mut v.spare_line, "")
     let mut fields = replace(mut v.spare_fields, list.new())
@@ -306,7 +360,7 @@ fn assign(mut v: Machine, dest: Operand, take x: Value) -> Result[(), String] {
                 display(x),
             )
         },
-        Immediate(_) | Regex(_) => return Error("expected an assignable expression"),
+        Immediate(_) | Part(_) | Regex(_) => return Error("expected an assignable expression"),
     }
     Ok(())
 }
@@ -333,10 +387,15 @@ fn reply(mut v: Machine, n: u64, take a: Value) {
     v.stack[size - n] = Immediate(take a)
 }
 
-/// A regular expression used as a value is whether it matches the record.
+/// Reads an operand: a regular expression is whether it matches the record, and an element
+/// that is missing comes to be.
 fn settle(mut v: Machine, mut patterns: List[sd.Matcher], k: u64) {
     if let Regex(i) = v.stack[k] {
         v.stack[k] = Immediate(boolean(sd.matches(mut patterns[i], v.line)))
+    } else if let Cell(i, key) = v.stack[k] {
+        if !std.map.contains(v.arrays[i], key) {
+            map.insert(mut v.arrays[i], string.from(key), Missing)
+        }
     }
 }
 
@@ -371,6 +430,7 @@ fn number_at(v: Machine, k: u64) -> f64 {
             None => 0.0
         },
         ColumnRef(i) => input_number(column(v, i)),
+        Part(s) => numeric_prefix(string.slice(v.line, s.lo, s.hi)),
         Regex(_) => fail("unsettled pattern"),
     }
 }
@@ -384,11 +444,8 @@ fn comparable_at(v: Machine, k: u64) -> Option[f64] {
             Some(a) => comparable(a),
             None => Some(0.0)
         },
-        ColumnRef(i) => if i > list.len(v.fields) {
-            Some(0.0)
-        } else {
-            parse_number(column(v, i))
-        },
+        ColumnRef(i) => parse_number(column(v, i)),
+        Part(_) => None,
         Regex(_) => fail("unsettled pattern"),
     }
 }
@@ -403,6 +460,7 @@ fn text_at(v: Machine, k: u64) -> Option[View[String]] in v {
             None => Some("")
         },
         ColumnRef(i) => Some(column(v, i)),
+        Part(s) => Some(string.slice(v.line, s.lo, s.hi)),
         Regex(_) => fail("unsettled pattern"),
     }
 }
@@ -454,11 +512,8 @@ fn evaluate(mut v: Machine, mut patterns: List[sd.Matcher]) -> Value {
             Some(a) => clone(a),
             None => Missing
         },
-        ColumnRef(i) => if i > list.len(v.fields) {
-            Missing
-        } else {
-            Input(string.from(column(v, i)))
-        },
+        ColumnRef(i) => Input(string.from(column(v, i))),
+        Part(s) => Str(string.from(string.slice(v.line, s.lo, s.hi))),
         Regex(_) => fail("unsettled pattern"),
     }
 }
@@ -467,26 +522,49 @@ pub fn compile(source: String) -> Result[Program, String] {
     let c = parse(source)?
     let mut vars: List[
         Value,
-    ] = [Numeric(0.0), Numeric(0.0), Numeric(0.0), Str(" "), Str(" "), Str("\n")]
+    ] = [
+        Numeric(0.0),
+        Numeric(0.0),
+        Numeric(0.0),
+        Str(" "),
+        Str(" "),
+        Str("\n"),
+        Numeric(0.0),
+        Numeric(0.0),
+        Str("\u{1c}"),
+    ]
     let mut arrays: List[Map[String, Value]] = list.new()
+    let mut tables: List[u64] = list.new()
     for i in 0u64 .. map.len(c.names) {
         if i >= list.len(vars) {
             list.push(mut vars, Missing)
         }
         list.push(mut arrays, map.new())
+        list.push(mut tables, i)
     }
     let Compiler(
         patterns: take patterns,
         names: take names,
-        code: take code,
+        code: mut code,
         rules: mut rules,
         sources: take sources,
+        functions: mut functions,
         edits,
         ..,
     ) = take c
+    let reduction = plan_reduction(code, rules)
+    let limit = field_limit(code, edits)
+    keep_texts(mut code, mut vars)
     let vm = Machine(
         vars: take vars,
         arrays: take arrays,
+        tables: take tables,
+        unnamed: list.new(),
+        frames: list.new(),
+        saved: list.new(),
+        bindings: list.new(),
+        exited: false,
+        status: 0.0,
         stack: list.new(),
         loops: list.new(),
         line: "",
@@ -496,17 +574,21 @@ pub fn compile(source: String) -> Result[Program, String] {
         spare_key: "",
         replacement: sd.replacement("", Extended),
         replacement_source: "",
-        field_limit: field_limit(code, edits),
+        field_limit: limit,
         sep: Whitespace,
+        delimiter: " ",
+        parting: Some(Whitespace),
+        spare_text: "",
+        parts: list.new(),
         computed: map.new(),
         ordinals: list.new(),
     )
-    let reduction = plan_reduction(code, rules)
-    let fused = fuse(take code, mut rules)
+    let fused = fuse(take code, mut rules, mut functions)
     let rows = plan_rows(fused, rules, sources)
     Ok(Program(
         code: take fused,
         rules: take rules,
+        functions: take functions,
         names: take names,
         vm: take vm,
         patterns: take patterns,

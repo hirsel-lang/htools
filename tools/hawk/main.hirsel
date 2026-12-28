@@ -16,7 +16,7 @@ fn open(root: Dir, input: Stdin, label: String) -> Result[std.io.Input, String] 
     Ok(File(take file))
 }
 
-fn run(argv: Args, input: Stdin, out: Stdout, root: Dir) -> Result[(), String] waits {
+fn run(argv: Args, input: Stdin, out: Stdout, root: Dir) -> Result[u8, String] waits {
     let mut vars: List[(String, String)] = list.new()
     let mut i = 0u64
     while let Some(flag) = args.get(argv, i) {
@@ -60,6 +60,15 @@ fn run(argv: Args, input: Stdin, out: Stdout, root: Dir) -> Result[(), String] w
             }
             let mut src = open(root, input, label)?
             awk.new_file(mut p)
+            awk.set(
+                mut p,
+                "FILENAME",
+                if label == "-" {
+                    ""
+                } else {
+                    label
+                },
+            )?
             loop {
                 list.reserve(mut raw, 65536)
                 let n = match src {
@@ -92,11 +101,11 @@ fn run(argv: Args, input: Stdin, out: Stdout, root: Dir) -> Result[(), String] w
                 }
                 list.copy_within(mut raw, end, 0, size - end)
                 list.truncate(mut raw, size - end)
-                if n == 0 {
+                if n == 0 || awk.exited(p) {
                     break
                 }
             }
-            if i == args.len(argv) {
+            if i == args.len(argv) || awk.exited(p) {
                 break
             }
         }
@@ -104,7 +113,7 @@ fn run(argv: Args, input: Stdin, out: Stdout, root: Dir) -> Result[(), String] w
     awk.finish(mut p, mut buf)?
     std.io.write(mut dst, buf) ?=> |_| "write failed"
     std.io.flush(mut dst) ?=> |_| "write failed"
-    Ok(())
+    Ok(awk.status(p))
 }
 
 pub fn main(
@@ -114,9 +123,12 @@ pub fn main(
     err: Stderr,
     root: Dir,
 ) -> Result[(), Exit] waits {
-    if let Error(e) = run(argv, input, out, root) {
-        let _ = stderr.write_line(err, "hawk: \(e)")
-        return Error(Exit(status: 2))
+    match run(argv, input, out, root) {
+        Ok(0) => Ok(()),
+        Ok(status) => Error(Exit(status)),
+        Error(e) => {
+            let _ = stderr.write_line(err, "hawk: \(e)")
+            Error(Exit(status: 2))
+        },
     }
-    Ok(())
 }

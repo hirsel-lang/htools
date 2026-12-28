@@ -315,16 +315,12 @@ fn reduce_rows(mut v: Machine, plan: Reduction, delim: u8, lines: String, offset
         }
         let mut delta: f64 = 1.0
         if plan.column != 0 {
-            let mut x: f64 = 0.0
-            if let Some(field) = selected_span(data, start, end, delim, plan.column) {
-                let Some(number) = read_operand(lines, field, plan.field_test, rhs) else {
-                    continue
-                }
-                x = number
-            } else if let Some(test) = plan.field_test {
-                if !relation(test.op, compare_numbers(x, test.rhs)) {
-                    continue
-                }
+            let field = option.unwrap_or(
+                selected_span(data, start, end, delim, plan.column),
+                Span(lo: end, hi: end),
+            )
+            let Some(x) = read_operand(lines, field, plan.field_test, rhs) else {
+                continue
             }
             if plan.sum {
                 delta = x
@@ -350,7 +346,7 @@ fn reduce_rows(mut v: Machine, plan: Reduction, delim: u8, lines: String, offset
 pub fn records(mut p: Program, lines: String, offset: u64, mut out: String) -> Result[u64, String] {
     let mut at = offset
     let n = string.byte_len(lines)
-    if at >= n {
+    if at >= n || p.vm.exited {
         return Ok(n)
     }
     if let Some(plan) = p.reduction {
@@ -367,7 +363,7 @@ pub fn records(mut p: Program, lines: String, offset: u64, mut out: String) -> R
             return Ok(n)
         }
     }
-    while at < n {
+    while at < n && !p.vm.exited {
         let mut found = false
         if let Some(mut rows) = p.rows {
             let mut hit: Option[u64] = None

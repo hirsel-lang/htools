@@ -18,7 +18,24 @@ type Binary: key =
     | Concat
     | Member
 
-type Builtin: key = Length | Substr | Index | Split | Sub | Gsub | Lower | Upper | Sprintf | Int
+type Builtin: key =
+    Length
+    | Substr
+    | Index
+    | Split
+    | Sub
+    | Gsub
+    | Lower
+    | Upper
+    | Sprintf
+    | Locate
+    | Int
+    | Sqrt
+    | Exp
+    | Log
+    | Sin
+    | Cos
+    | Atan2
 
 type Op =
     Number(f64)
@@ -40,6 +57,10 @@ type Op =
     | Arithmetic(List[Term])
     | Test(u64, Binary, f64, u64)
     | Count(u64, bool)
+    // Jumps unless the arithmetic stands in a relation to a number.
+    | Check(List[Term], Binary, f64, u64)
+    // The scalars of a field from a position on, and at most how many.
+    | Slice(u64, f64, f64)
     | Jump(u64)
     | Unless(u64)
     | Short(bool, u64)
@@ -49,6 +70,12 @@ type Op =
     | Discard
     | Keys(u64)
     | NextKey(u64, u64)
+    | DropKeys
+    | Delete
+    | Nothing
+    | Invoke(u64, u64)
+    | Return
+    | Exit(bool)
     | NextRecord
 
 /// A step of arithmetic on a stack of numbers.
@@ -56,6 +83,10 @@ type Term: plain =
     Constant(f64)
     | Global(u64)
     | Input(u64)
+    // The length of a field.
+    | Measure(u64)
+    // Where a field first has the text of a variable.
+    | Where(u64, u64)
     | Combine(Binary)
     | CombineWith(Binary, f64)
     | Opposite
@@ -64,6 +95,29 @@ type Rule {
     phase: Phase,
     start: u64,
     stop: u64
+}
+
+/// A parameter: the variable that holds it, and whether it may name an array.
+type Parameter: plain {
+    slot: u64,
+    table: bool
+}
+
+type Function {
+    name: String,
+    defined: bool,
+    start: u64,
+    stop: u64,
+    parameters: List[Parameter],
+    // The most arguments a call gives it.
+    given: u64,
+}
+
+/// The jumps out of a loop and to its next turn, which are not aimed yet.
+type Loop {
+    leaves: List[u64],
+    turns: List[u64],
+    keys: bool
 }
 
 type Compiler {
@@ -75,6 +129,15 @@ type Compiler {
     sources: List[String],
     rules: List[Rule],
     edits: bool,
+    functions: List[Function],
+    calls: Map[String, u64],
+    locals: Map[String, u64],
+    // The variables used as arrays, or passed on where they may be.
+    tables: Map[u64, bool],
+    loops: List[Loop],
+    defining: bool,
+    // Whether > would send what is printed to a file.
+    bare: bool,
 }
 
 fn symbol(mut names: Map[String, u64], name: String) -> u64 {
@@ -84,6 +147,43 @@ fn symbol(mut names: Map[String, u64], name: String) -> u64 {
     let i = map.len(names)
     map.insert(mut names, string.from(name), i)
     i
+}
+
+/// The variable a name stands for where it is written.
+fn variable(mut c: Compiler, name: String) -> u64 {
+    if let Some(i) = map.get(c.locals, name) {
+        return i
+    }
+    symbol(mut c.names, name)
+}
+
+fn function(mut c: Compiler, name: String) -> u64 {
+    let i = symbol(mut c.calls, name)
+    if i == list.len(c.functions) {
+        list.push(
+            mut c.functions,
+            Function(
+                name: string.from(name),
+                defined: false,
+                start: 0,
+                stop: 0,
+                parameters: list.new(),
+                given: 0,
+            ),
+        )
+    }
+    i
+}
+
+/// Notes that the operand compiled from a position on may be an array, if it is a variable.
+fn note_table(mut c: Compiler, from: u64) -> bool {
+    if from + 1 == list.len(c.code) {
+        if let Var(i) = c.code[from] {
+            let _ = map.insert(mut c.tables, i, true)
+            return true
+        }
+    }
+    false
 }
 
 fn is(c: Compiler, s: String) -> bool {
@@ -107,7 +207,7 @@ fn expect(mut c: Compiler, s: String) -> Result[(), String] {
 }
 
 fn separators(mut c: Compiler) {
-    while eat(mut c, ";") {}
+    while eat(mut c, ";") || eat(mut c, "\n") {}
 }
 
 fn emit(mut c: Compiler, take op: Op) {
@@ -132,7 +232,11 @@ fn patch(mut c: Compiler, i: u64, condition: bool) {
 /// Whether running code from a position on leaves earlier operands as they were.
 fn pure(code: List[Op], from: u64) -> bool {
     for i in from .. list.len(code) {
-        if let Assign(_) | Into(_, _) | Inc(_, _) | Call(Split | Sub | Gsub, _) = code[i] {
+        if let Assign(_)
+            | Into(_, _)
+            | Inc(_, _)
+            | Invoke(_, _)
+            | Call(Split | Sub | Gsub | Locate, _) = code[i] {
             return false
         }
     }
@@ -177,6 +281,7 @@ fn keyword(s: String) -> bool {
             | "else"
             | "exit"
             | "for"
+            | "func"
             | "function"
             | "getline"
             | "if"
@@ -190,8 +295,8 @@ fn keyword(s: String) -> bool {
     }
 }
 
-fn builtin(s: String) -> Result[Builtin, String] {
-    Ok(
+fn builtin(s: String) -> Option[Builtin] {
+    Some(
         match s {
             "length" => Length,
             "substr" => Substr,
@@ -203,16 +308,77 @@ fn builtin(s: String) -> Result[Builtin, String] {
             "toupper" => Upper,
             "sprintf" => Sprintf,
             "int" => Int,
-            _ => return Error("unknown function \(s)"),
+            "match" => Locate,
+            "sqrt" => Sqrt,
+            "exp" => Exp,
+            "log" => Log,
+            "sin" => Sin,
+            "cos" => Cos,
+            "atan2" => Atan2,
+            _ => return None,
         },
     )
+}
+
+/// The rest of the list of subscripts whose first one is compiled, joined by SUBSEP.
+fn subscripts(mut c: Compiler) -> Result[(), String] {
+    while eat(mut c, ",") {
+        emit(mut c, Load)
+        emit(mut c, Var(SUBSEP))
+        emit(mut c, BinaryOp(Concat))
+        expression(mut c, 1)?
+        emit(mut c, BinaryOp(Concat))
+    }
+    Ok(())
+}
+
+/// The arguments of a function of the program, each a value or a variable.
+fn passed(mut c: Compiler) -> Result[u64, String] {
+    let mut count = 0u64
+    while !is(c, ")") {
+        if count != 0 {
+            expect(mut c, ",")?
+        }
+        let at = list.len(c.code)
+        expression(mut c, 1)?
+        if !note_table(mut c, at) {
+            emit(mut c, Load)
+        }
+        count += 1
+    }
+    Ok(count)
+}
+
+fn invocation(mut c: Compiler, name: String) -> Result[(), String] {
+    if let Some(f) = builtin(name) {
+        let start = list.len(c.code)
+        let n = if is(c, ")") {
+            0u64
+        } else {
+            arguments(mut c, f == Split || f == Gsub || f == Sub || f == Length)?
+        }
+        if n == 3 && (f == Gsub || f == Sub) {
+            c.edits = c.edits || names_field(c.code, start)
+        }
+        emit(mut c, Call(f, n))
+    } else {
+        let i = function(mut c, name)
+        let n = passed(mut c)?
+        c.functions[i].given = order.max(c.functions[i].given, n)
+        emit(mut c, Invoke(i, n))
+    }
+    Ok(())
 }
 
 fn arguments(mut c: Compiler, refs: bool) -> Result[u64, String] {
     let mut count = 0u64
     let mut loads: List[u64] = list.new()
     loop {
+        let at = list.len(c.code)
         expression(mut c, 1)?
+        if refs {
+            let _ = note_table(mut c, at)
+        }
         count += 1
         if !refs && is(c, ",") {
             list.push(mut loads, list.len(c.code))
@@ -253,38 +419,39 @@ fn prefix(mut c: Compiler) -> Result[(), String] {
             emit(mut c, Pattern(i))
         },
         Word => {
-            if eat(mut c, "(") {
-                let f = builtin(s)?
-                let start = list.len(c.code)
-                let n = if is(c, ")") {
-                    0u64
-                } else {
-                    arguments(mut c, f == Split || f == Gsub || f == Sub)?
-                }
+            let bare = replace(mut c.bare, false)
+            if !keyword(s) && (t.called || option.is_some(builtin(s))) && eat(mut c, "(") {
+                invocation(mut c, s)?
                 expect(mut c, ")")?
-                if n == 3 && (f == Gsub || f == Sub) {
-                    c.edits = c.edits || names_field(c.code, start)
-                }
-                emit(mut c, Call(f, n))
             } else if s == "length" {
                 emit(mut c, Call(Length, 0))
             } else if keyword(s) {
                 return Error("unexpected \(s)")
             } else {
-                let i = symbol(mut c.names, s)
+                let i = variable(mut c, s)
                 if eat(mut c, "[") {
                     expression(mut c, 1)?
+                    subscripts(mut c)?
                     expect(mut c, "]")?
+                    let _ = map.insert(mut c.tables, i, true)
                     emit(mut c, Element(i))
                 } else {
                     emit(mut c, Var(i))
                 }
             }
+            c.bare = bare
         },
         Symbol | Eof => match s {
             "(" => {
+                let bare = replace(mut c.bare, false)
                 expression(mut c, 1)?
+                let several = is(c, ",")
+                subscripts(mut c)?
                 expect(mut c, ")")?
+                if several && !is(c, "in") {
+                    return Error("expected in before \(c.tokens[c.pos].text)")
+                }
+                c.bare = bare
             },
             "$" => {
                 if c.tokens[c.pos].kind == Decimal {
@@ -388,6 +555,9 @@ fn expression(mut c: Compiler, min: u64) -> Result[(), String] {
             break
         }
         let op = string.from(c.tokens[c.pos].text)
+        if c.bare && op == ">" {
+            return Error("printing to a file is not supported")
+        }
         if rank != 8 {
             c.pos += 1
         }
@@ -448,6 +618,9 @@ fn expression(mut c: Compiler, min: u64) -> Result[(), String] {
                 } else {
                     binary(op)
                 }
+                if b == Member {
+                    let _ = note_table(mut c, at)
+                }
                 let last = list.len(c.code) - 1
                 if last == at && numeric_operator(b) {
                     if let Number(x) = c.code[last] {
@@ -462,23 +635,145 @@ fn expression(mut c: Compiler, min: u64) -> Result[(), String] {
     Ok(())
 }
 
+/// Compiles the body of a loop, returning the jumps to aim once the loop is complete.
+fn body(mut c: Compiler, keys: bool) -> Result[Loop, String] {
+    list.push(mut c.loops, Loop(leaves: list.new(), turns: list.new(), keys))
+    statement(mut c)?
+    Ok(option.unwrap(list.pop(mut c.loops)))
+}
+
+/// Aims the jumps of a loop that ends here and whose next turn starts at a position.
+fn settle_loop(mut c: Compiler, around: Loop, turn: u64) {
+    let end = list.len(c.code)
+    for i in around.leaves {
+        c.code[i] = Jump(end)
+    }
+    for i in around.turns {
+        c.code[i] = Jump(turn)
+    }
+}
+
+/// Compiles a jump out of the innermost loop or to its next turn.
+fn leave_loop(mut c: Compiler, whole: bool) -> Result[(), String] {
+    let depth = list.len(c.loops)
+    if depth == 0 {
+        return Error("break or continue outside a loop")
+    }
+    if whole && c.loops[depth - 1].keys {
+        emit(mut c, DropKeys)
+    }
+    let i = hole(mut c)
+    if whole {
+        list.push(mut c.loops[depth - 1].leaves, i)
+    } else {
+        list.push(mut c.loops[depth - 1].turns, i)
+    }
+    Ok(())
+}
+
+fn do_loop(mut c: Compiler) -> Result[(), String] {
+    let top = list.len(c.code)
+    let around = body(mut c, false)?
+    separators(mut c)
+    expect(mut c, "while")?
+    expect(mut c, "(")?
+    let turn = list.len(c.code)
+    expression(mut c, 1)?
+    expect(mut c, ")")?
+    let end = hole(mut c)
+    emit(mut c, Jump(top))
+    patch(mut c, end, true)
+    settle_loop(mut c, around, turn)
+    Ok(())
+}
+
+fn while_loop(mut c: Compiler) -> Result[(), String] {
+    expect(mut c, "(")?
+    let top = list.len(c.code)
+    expression(mut c, 1)?
+    expect(mut c, ")")?
+    let end = hole(mut c)
+    let around = body(mut c, false)?
+    emit(mut c, Jump(top))
+    patch(mut c, end, true)
+    settle_loop(mut c, around, top)
+    Ok(())
+}
+
+/// Whether a statement ends here.
+fn ends(c: Compiler) -> bool {
+    is(c, ";") || is(c, "\n") || is(c, "}") || c.tokens[c.pos].kind == Eof
+}
+
+fn definition(mut c: Compiler) -> Result[(), String] {
+    let t = c.tokens[c.pos]
+    if t.kind != Word || keyword(t.text) || option.is_some(builtin(t.text)) {
+        return Error("expected the name of a function before \(t.text)")
+    }
+    let name = string.from(t.text)
+    c.pos += 1
+    let i = function(mut c, name)
+    if c.functions[i].defined {
+        return Error("function \(name) is defined twice")
+    }
+    expect(mut c, "(")?
+    let mut slots: List[u64] = list.new()
+    while !eat(mut c, ")") {
+        if !list.is_empty(slots) {
+            expect(mut c, ",")?
+            while eat(mut c, "\n") {}
+        }
+        if c.tokens[c.pos].kind != Word || map.contains(c.locals, c.tokens[c.pos].text) {
+            return Error("unexpected parameter \(c.tokens[c.pos].text)")
+        }
+        let parameter = string.from(c.tokens[c.pos].text)
+        c.pos += 1
+        // No name in a program has a parenthesis.
+        let slot = symbol(mut c.names, "\(name)(\(parameter)")
+        list.push(mut slots, slot)
+        map.insert(mut c.locals, take parameter, slot)
+    }
+    separators(mut c)
+    if !is(c, "{") {
+        return Error("expected the body of function \(name)")
+    }
+    let start = list.len(c.code)
+    c.defining = true
+    statement(mut c)?
+    c.defining = false
+    emit(mut c, Nothing)
+    emit(mut c, Return)
+    map.clear(mut c.locals)
+    for slot in slots {
+        list.push(mut c.functions[i].parameters, Parameter(slot, table: false))
+    }
+    c.functions[i].defined = true
+    c.functions[i].start = start
+    c.functions[i].stop = list.len(c.code)
+    Ok(())
+}
+
 fn for_loop(mut c: Compiler) -> Result[(), String] {
     expect(mut c, "(")?
     if c.tokens[c.pos].kind == Word && c.tokens[c.pos + 1].text == "in" {
-        let k = symbol(mut c.names, c.tokens[c.pos].text)
+        let name = string.from(c.tokens[c.pos].text)
+        let k = variable(mut c, name)
         c.pos += 2
         if c.tokens[c.pos].kind != Word {
             return Error("expected array")
         }
-        let arr = symbol(mut c.names, c.tokens[c.pos].text)
+        let table = string.from(c.tokens[c.pos].text)
+        let arr = variable(mut c, table)
+        let _ = map.insert(mut c.tables, arr, true)
         c.pos += 1
         expect(mut c, ")")?
         emit(mut c, Keys(arr))
         let top = hole(mut c)
-        statement(mut c)?
+        let around = body(mut c, true)?
         emit(mut c, Jump(top))
         let end = list.len(c.code)
         c.code[top] = NextKey(k, end)
+        settle_loop(mut c, around, top)
         return Ok(())
     }
     if !is(c, ";") {
@@ -494,7 +789,7 @@ fn for_loop(mut c: Compiler) -> Result[(), String] {
     }
     expect(mut c, ";")?
     let end = hole(mut c)
-    let body = hole(mut c)
+    let enter = hole(mut c)
     let step = list.len(c.code)
     if !is(c, ")") {
         expression(mut c, 1)?
@@ -502,10 +797,11 @@ fn for_loop(mut c: Compiler) -> Result[(), String] {
     }
     expect(mut c, ")")?
     emit(mut c, Jump(top))
-    patch(mut c, body, false)
-    statement(mut c)?
+    patch(mut c, enter, false)
+    let around = body(mut c, false)?
     emit(mut c, Jump(step))
     patch(mut c, end, true)
+    settle_loop(mut c, around, step)
     Ok(())
 }
 
@@ -534,27 +830,56 @@ fn print_list(c: Compiler) -> bool {
 }
 
 fn statement(mut c: Compiler) -> Result[(), String] {
-    separators(mut c)
+    while eat(mut c, "\n") {}
+    if eat(mut c, ";") {
+        return Ok(())
+    }
     if eat(mut c, "{") {
         separators(mut c)
         while !eat(mut c, "}") {
             statement(mut c)?
             separators(mut c)
         }
-    } else if is(c, "if") || is(c, "while") {
-        let repeat = is(c, "while")
-        c.pos += 1
+    } else if eat(mut c, "while") {
+        while_loop(mut c)?
+    } else if eat(mut c, "do") {
+        do_loop(mut c)?
+    } else if eat(mut c, "break") {
+        leave_loop(mut c, true)?
+    } else if eat(mut c, "continue") {
+        leave_loop(mut c, false)?
+    } else if eat(mut c, "delete") {
+        if c.tokens[c.pos].kind != Word {
+            return Error("expected array")
+        }
+        let at = list.len(c.code)
+        prefix(mut c)?
+        let _ = note_table(mut c, at)
+        emit(mut c, Delete)
+    } else if eat(mut c, "exit") {
+        let bare = ends(c)
+        if !bare {
+            expression(mut c, 1)?
+        }
+        emit(mut c, Exit(!bare))
+    } else if eat(mut c, "return") {
+        if !c.defining {
+            return Error("return outside a function")
+        }
+        if ends(c) {
+            emit(mut c, Nothing)
+        } else {
+            expression(mut c, 1)?
+        }
+        emit(mut c, Return)
+    } else if eat(mut c, "if") {
         expect(mut c, "(")?
-        let top = list.len(c.code)
         expression(mut c, 1)?
         expect(mut c, ")")?
         let skip = hole(mut c)
         statement(mut c)?
         separators(mut c)
-        if repeat {
-            emit(mut c, Jump(top))
-        }
-        if !repeat && eat(mut c, "else") {
+        if eat(mut c, "else") {
             let end = hole(mut c)
             patch(mut c, skip, true)
             statement(mut c)?
@@ -571,8 +896,13 @@ fn statement(mut c: Compiler) -> Result[(), String] {
         c.pos += 1
         let paren = print_list(c) && eat(mut c, "(")
         let mut n = 0u64
-        if !is(c, ";") && !is(c, "}") && !is(c, ")") {
+        c.bare = !paren
+        if !ends(c) && !is(c, ")") && !is(c, ">") {
             n = arguments(mut c, false)?
+        }
+        c.bare = false
+        if is(c, ">") {
+            return Error("printing to a file is not supported")
         }
         if paren {
             expect(mut c, ")")?
@@ -588,6 +918,58 @@ fn statement(mut c: Compiler) -> Result[(), String] {
     Ok(())
 }
 
+/// Whether the pattern written here is the first of a range.
+fn has_end(c: Compiler) -> bool {
+    let mut depth = 0u64
+    for i in c.pos .. list.len(c.tokens) {
+        let t = c.tokens[i]
+        if t.kind == Eof {
+            return false
+        }
+        if t.kind != Symbol {
+            continue
+        }
+        match t.text {
+            "(" | "[" => {
+                depth += 1
+            },
+            ")" | "]" => {
+                depth = int.saturating_sub(depth, 1)
+            },
+            "," => if depth == 0 {
+                return true
+            },
+            "{" | ";" | "\n" => return false,
+            _ => {},
+        }
+    }
+    false
+}
+
+/// Compiles the two patterns of a range, returning the jump of a record outside it.
+fn range(mut c: Compiler) -> Result[u64, String] {
+    // No name in a program has a parenthesis.
+    let open = symbol(mut c.names, "range(\(c.pos)")
+    emit(mut c, Var(open))
+    let outside = hole(mut c)
+    let inside = hole(mut c)
+    patch(mut c, outside, true)
+    expression(mut c, 1)?
+    let skip = hole(mut c)
+    emit(mut c, Number(1.0))
+    emit(mut c, Into(open, None))
+    emit(mut c, Discard)
+    expect(mut c, ",")?
+    patch(mut c, inside, false)
+    expression(mut c, 1)?
+    let more = hole(mut c)
+    emit(mut c, Number(0.0))
+    emit(mut c, Into(open, None))
+    emit(mut c, Discard)
+    patch(mut c, more, true)
+    Ok(skip)
+}
+
 fn parse(source: String) -> Result[Compiler, String] {
     let mut c = Compiler(
         tokens: lex(source)?,
@@ -598,13 +980,27 @@ fn parse(source: String) -> Result[Compiler, String] {
         sources: list.new(),
         rules: list.new(),
         edits: false,
+        functions: list.new(),
+        calls: map.new(),
+        locals: map.new(),
+        tables: map.new(),
+        loops: list.new(),
+        defining: false,
+        bare: false,
     )
-    let special: List[String] = ["NR", "FNR", "NF", "FS", "OFS", "ORS"]
+    let special: List[
+        String,
+    ] = ["NR", "FNR", "NF", "FS", "OFS", "ORS", "RSTART", "RLENGTH", "SUBSEP"]
     for s in special {
         let _ = symbol(mut c.names, s)
     }
     separators(mut c)
     while c.tokens[c.pos].kind != Eof {
+        if eat(mut c, "function") || eat(mut c, "func") {
+            definition(mut c)?
+            separators(mut c)
+            continue
+        }
         let start = list.len(c.code)
         let phase: Phase = if eat(mut c, "BEGIN") {
             Begin
@@ -614,8 +1010,13 @@ fn parse(source: String) -> Result[Compiler, String] {
             Record
         }
         if phase == Record && !is(c, "{") {
-            expression(mut c, 1)?
-            let skip = hole(mut c)
+            let ranged = has_end(c)
+            let skip = if ranged {
+                range(mut c)?
+            } else {
+                expression(mut c, 1)?
+                hole(mut c)
+            }
             if is(c, "{") {
                 statement(mut c)?
             } else {
@@ -628,6 +1029,18 @@ fn parse(source: String) -> Result[Compiler, String] {
         list.push(mut c.rules, Rule(phase, start, stop: list.len(c.code)))
         separators(mut c)
     }
+    for i in 0 .. list.len(c.functions) {
+        if !c.functions[i].defined {
+            return Error("unknown function \(c.functions[i].name)")
+        }
+        if c.functions[i].given > list.len(c.functions[i].parameters) {
+            return Error("too many arguments for \(c.functions[i].name)")
+        }
+        for k in 0 .. list.len(c.functions[i].parameters) {
+            let slot = c.functions[i].parameters[k].slot
+            c.functions[i].parameters[k].table = map.contains(c.tables, slot)
+        }
+    }
     Ok(take c)
 }
 
@@ -638,40 +1051,14 @@ fn field_limit(code: List[Op], edits: bool) -> u64 {
     }
     let mut limit = 0u64
     for op in code {
-        match op {
-            Column(i) => {
-                limit = order.max(limit, i)
-            },
-            Var(i) => if i == NF {
+        if let Column(i) = op {
+            limit = order.max(limit, i)
+        } else if let Var(i) = op {
+            if i == NF {
                 return ALL_FIELDS
-            },
-            Field => return ALL_FIELDS,
-            Call(_, _)
-                | Assign(_)
-                | Into(_, _)
-                | Arithmetic(_)
-                | Test(_, _, _, _)
-                | Count(_, _)
-                | Inc(_, _)
-                | Number(_)
-                | Text(_)
-                | Pattern(_)
-                | Element(_)
-                | BinaryOp(_)
-                | WithNumber(_, _)
-                | Negate
-                | Positive
-                | Not
-                | Boolean
-                | Jump(_)
-                | Unless(_)
-                | Short(_, _)
-                | Print(_, _)
-                | Load
-                | Discard
-                | Keys(_)
-                | NextKey(_, _)
-                | NextRecord => {},
+            }
+        } else if let Field = op {
+            return ALL_FIELDS
         }
     }
     limit
@@ -682,7 +1069,12 @@ const ALL_FIELDS: u64 = 0xffffffffffffffff
 const DEPTH: u64 = 8
 
 fn target(op: Op) -> Option[u64] {
-    if let Jump(end) | Unless(end) | Short(_, end) | NextKey(_, end) | Test(_, _, _, end) = op {
+    if let Jump(end)
+        | Unless(end)
+        | Short(_, end)
+        | NextKey(_, end)
+        | Test(_, _, _, end)
+        | Check(_, _, _, end) = op {
         return Some(end)
     }
     None
@@ -693,9 +1085,57 @@ fn aim(mut op: Op, moved: List[u64]) {
         | Unless(mut end)
         | Short(_, mut end)
         | NextKey(_, mut end)
-        | Test(_, _, _, mut end) = op {
+        | Test(_, _, _, mut end)
+        | Check(_, _, _, mut end) = op {
         end = moved[end]
     }
+}
+
+/// Moves the texts of the code to variables of their own.
+fn keep_texts(mut code: List[Op], mut vars: List[Value]) {
+    for i in 0 .. list.len(code) {
+        let mut kept: Option[String] = None
+        if let Text(mut s) = code[i] {
+            kept = Some(take_text(mut s))
+        }
+        if let Some(take s) = kept {
+            code[i] = Var(list.len(vars))
+            list.push(mut vars, Str(take s))
+        }
+    }
+}
+
+/// Whether no jump lands within some instructions.
+fn joined(crossed: List[bool], start: u64, count: u64) -> bool {
+    for i in start + 1 .. start + count {
+        if crossed[i] {
+            return false
+        }
+    }
+    true
+}
+
+/// The term that a call on a field amounts to, and how many instructions it takes.
+fn call_term(code: List[Op], crossed: List[bool], at: u64) -> Option[(Term, u64)] {
+    if let Call(Length, 0) = code[at] {
+        return Some((Measure(0), 1))
+    }
+    let Column(i) = code[at] else {
+        return None
+    }
+    if at + 1 < list.len(code) && joined(crossed, at, 2) {
+        if let Call(Length, 1) = code[at + 1] {
+            return Some((Measure(i), 2))
+        }
+    }
+    if at + 2 < list.len(code) && joined(crossed, at, 3) {
+        if let Var(k) = code[at + 1] {
+            if let Call(Index, 2) = code[at + 2] {
+                return Some((Where(i, k), 3))
+            }
+        }
+    }
+    None
 }
 
 fn term(op: Op) -> Option[Term] {
@@ -728,14 +1168,23 @@ fn term(op: Op) -> Option[Term] {
 fn terms(code: List[Op], crossed: List[bool], start: u64) -> (List[Term], u64) {
     let mut run: List[Term] = list.new()
     let mut size = 0u64
+    let mut end = start
     let mut depth = 0u64
     let mut i = start
     while i < list.len(code) && (i == start || !crossed[i]) {
-        let Some(step) = term(code[i]) else {
+        let mut width = 1u64
+        let mut called = false
+        let step = if let Some((x, taken)) = call_term(code, crossed, i) {
+            width = taken
+            called = true
+            x
+        } else if let Some(x) = term(code[i]) {
+            x
+        } else {
             break
         }
         match step {
-            Constant(_) | Global(_) | Input(_) => {
+            Constant(_) | Global(_) | Input(_) | Measure(_) | Where(_, _) => {
                 depth += 1
             },
             Combine(_) => {
@@ -752,17 +1201,18 @@ fn terms(code: List[Op], crossed: List[bool], start: u64) -> (List[Term], u64) {
         if depth > DEPTH {
             break
         }
-        i += 1
-        if depth == 1 && i - start > 1 {
-            size = i - start
+        i += width
+        if depth == 1 && (called || list.len(run) > 1) {
+            size = list.len(run)
+            end = i
         }
     }
     list.truncate(mut run, size)
-    (take run, start + size)
+    (take run, end)
 }
 
 /// Joins instructions that often run together, where no jump lands between them.
-fn fuse(take code: List[Op], mut rules: List[Rule]) -> List[Op] {
+fn fuse(take code: List[Op], mut rules: List[Rule], mut functions: List[Function]) -> List[Op] {
     let n = list.len(code)
     let mut crossed: List[bool] = list.filled(n + 1, false)
     for op in code {
@@ -773,6 +1223,9 @@ fn fuse(take code: List[Op], mut rules: List[Rule]) -> List[Op] {
     for rule in rules {
         crossed[rule.start] = true
     }
+    for f in functions {
+        crossed[f.start] = true
+    }
     let mut out: List[Op] = list.with_capacity(n)
     let mut moved: List[u64] = list.filled(n + 1, 0)
     let mut i = 0u64
@@ -780,9 +1233,42 @@ fn fuse(take code: List[Op], mut rules: List[Rule]) -> List[Op] {
         moved[i] = list.len(out)
         let (run, end) = terms(code, crossed, i)
         if end != i {
-            list.push(mut out, Arithmetic(take run))
+            let mut op = EqualTo
+            let mut rhs: f64 = 0.0
+            let mut next = end
+            if next + 1 < n && !crossed[next] && !crossed[next + 1] {
+                if let Some(test) = predicate(code, next - 1) {
+                    op = test.op
+                    rhs = test.rhs
+                    next += 1
+                }
+            }
+            if next == end {
+                op = Unequal
+            }
             i = end
+            if next < n && !crossed[next] {
+                if let Unless(to) = code[next] {
+                    list.push(mut out, Check(take run, op, rhs, to))
+                    i = next + 1
+                    continue
+                }
+            }
+            list.push(mut out, Arithmetic(take run))
             continue
+        }
+        if i + 3 < n && joined(crossed, i, 4) {
+            if let Column(k) = code[i] {
+                if let Number(first) = code[i + 1] {
+                    if let Number(count) = code[i + 2] {
+                        if let Call(Substr, 3) = code[i + 3] {
+                            list.push(mut out, Slice(k, first, count))
+                            i += 4
+                            continue
+                        }
+                    }
+                }
+            }
         }
         if let Var(k) = code[i] {
             if i + 2 < n && !crossed[i + 1] && !crossed[i + 2] {
@@ -815,6 +1301,11 @@ fn fuse(take code: List[Op], mut rules: List[Rule]) -> List[Op] {
         let (start, stop) = (rules[k].start, rules[k].stop)
         rules[k].start = moved[start]
         rules[k].stop = moved[stop]
+    }
+    for k in 0 .. list.len(functions) {
+        let (start, stop) = (functions[k].start, functions[k].stop)
+        functions[k].start = moved[start]
+        functions[k].stop = moved[stop]
     }
     take out
 }
