@@ -421,6 +421,33 @@ fn computed(
     Ok(i)
 }
 
+/// The value an operand stands for, when it stands for one already kept.
+fn held(v: Machine, k: u64) -> Option[View[Value]] in v {
+    match v.stack[k] {
+        Immediate(a) => Some(a),
+        Variable(i) => Some(v.vars[i]),
+        Cell(i, key) => map.get(v.arrays[i], key),
+        ColumnRef(_) | Part(_) | Regex(_) => None,
+    }
+}
+
+/// Drops the top operands from k on, keeping the text of an element's key for the next one.
+fn drop_from(mut v: Machine, k: u64) {
+    if let Cell(_, mut key) = v.stack[k] {
+        v.spare_key = replace(mut key, "")
+    }
+    list.truncate(mut v.stack, k)
+}
+
+/// Settles an operand and reads its number.
+fn settled_number(mut v: Machine, mut patterns: List[sd.Matcher], k: u64) -> f64 {
+    if let Some(a) = held(v, k) {
+        return numeric(a)
+    }
+    settle(mut v, mut patterns, k)
+    number_at(v, k)
+}
+
 fn number_at(v: Machine, k: u64) -> f64 {
     match v.stack[k] {
         Immediate(a) => numeric(a),
@@ -503,7 +530,18 @@ fn compare_at(v: Machine, a: u64, b: u64) -> Order {
 }
 
 fn evaluate(mut v: Machine, mut patterns: List[sd.Matcher]) -> Value {
-    settle(mut v, mut patterns, list.len(v.stack) - 1)
+    let top = list.len(v.stack) - 1
+    if let Cell(_, _) = v.stack[top] {
+        let mut known: Option[Value] = None
+        if let Some(a) = held(v, top) {
+            known = Some(clone(a))
+        }
+        if let Some(take a) = known {
+            drop_from(mut v, top)
+            return take a
+        }
+    }
+    settle(mut v, mut patterns, top)
     let x = pop(mut v)
     match x {
         Immediate(take a) => take a,

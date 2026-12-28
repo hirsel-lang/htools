@@ -322,6 +322,37 @@ fn display(v: Value) -> String {
     take out
 }
 
+/// Orders two values as numbers when both can be, and as text otherwise.
+fn compare_values(x: Value, y: Value) -> Order {
+    let mut texts = false
+    if let Str(_) = y {
+        texts = true
+    }
+    if !texts {
+        if let Some(a) = comparable(x) {
+            if let Some(b) = comparable(y) {
+                return compare_numbers(a, b)
+            }
+        }
+    }
+    if let Some(s) = text(x) {
+        if let Some(t) = text(y) {
+            return order.compare(s, t)
+        }
+    }
+    order.compare(display(x), display(y))
+}
+
+fn truth(x: Value) -> bool {
+    match comparable(x) {
+        Some(a) => !float.eq(a, 0.0),
+        None => match text(x) {
+            Some(s) => !string.is_empty(s),
+            None => true
+        },
+    }
+}
+
 fn compare_numbers(x: f64, y: f64) -> Order {
     if float.lt(x, y) {
         Less

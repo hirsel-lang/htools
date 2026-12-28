@@ -315,6 +315,13 @@ fn call(mut v: Machine, mut patterns: List[sd.Matcher], f: Builtin, n: u64) -> R
 fn holds(mut v: Machine, mut patterns: List[sd.Matcher], op: Binary) -> Result[bool, String] {
     let rhs = list.len(v.stack) - 1
     let lhs = rhs - 1
+    if op != Member && op != Match && op != NoMatch {
+        if let Some(x) = held(v, lhs) {
+            if let Some(y) = held(v, rhs) {
+                return Ok(relation(op, compare_values(x, y)))
+            }
+        }
+    }
     settle(mut v, mut patterns, lhs)
     if op == Member {
         let Variable(i) = v.stack[rhs] else {
@@ -498,9 +505,8 @@ fn update(
     b: Binary,
 ) -> Result[(), String] {
     let top = list.len(v.stack) - 1
-    settle(mut v, mut patterns, top)
-    let y = number_at(v, top)
-    let _ = pop(mut v)
+    let y = settled_number(mut v, mut patterns, top)
+    drop_from(mut v, top)
     let dest = pop(mut v)
     let x = match dest {
         Cell(i, key) => assign_cell(mut v.arrays[i], key, b, y)?,
@@ -650,9 +656,14 @@ fn append(code: List[Op], mut pc: u64, mut v: Machine, mut patterns: List[sd.Mat
 /// Whether the top operand, which it drops, is true.
 fn condition(mut v: Machine, mut patterns: List[sd.Matcher]) -> bool {
     let top = list.len(v.stack) - 1
-    settle(mut v, mut patterns, top)
-    let x = truth_at(v, top)
-    list.truncate(mut v.stack, top)
+    let mut x = false
+    if let Some(a) = held(v, top) {
+        x = truth(a)
+    } else {
+        settle(mut v, mut patterns, top)
+        x = truth_at(v, top)
+    }
+    drop_from(mut v, top)
     x
 }
 
@@ -774,8 +785,7 @@ fn execute(
                 Pattern(i) => list.push(mut v.stack, Regex(i)),
                 Field => {
                     let top = list.len(v.stack) - 1
-                    settle(mut v, mut patterns, top)
-                    let i = natural(number_at(v, top))
+                    let i = natural(settled_number(mut v, mut patterns, top))
                     v.stack[top] = ColumnRef(i)
                 },
                 Element(i) => {
@@ -796,9 +806,9 @@ fn execute(
                 Into(dest, None) => store_into(code, mut pc, mut v, mut patterns, dest),
                 Into(dest, Some(b)) => {
                     let top = list.len(v.stack) - 1
-                    settle(mut v, mut patterns, top)
-                    let x = compute(b, numeric(v.vars[dest]), number_at(v, top))?
-                    let _ = pop(mut v)
+                    let y = settled_number(mut v, mut patterns, top)
+                    let x = compute(b, numeric(v.vars[dest]), y)?
+                    drop_from(mut v, top)
                     set_number(code, mut pc, mut v, dest, x)
                 },
                 Arithmetic(terms) => {
@@ -836,15 +846,15 @@ fn execute(
                     }
                     let rhs = list.len(v.stack) - 1
                     if arithmetic(b) {
-                        settle(mut v, mut patterns, rhs - 1)
-                        settle(mut v, mut patterns, rhs)
-                        let x = compute(b, number_at(v, rhs - 1), number_at(v, rhs))?
+                        let a = settled_number(mut v, mut patterns, rhs - 1)
+                        let c = settled_number(mut v, mut patterns, rhs)
+                        let x = compute(b, a, c)?
                         reply(mut v, 2, Numeric(x))
                         continue
                     }
                     let hit = holds(mut v, mut patterns, b)?
                     if let Unless(end) = code[pc] {
-                        list.truncate(mut v.stack, rhs - 1)
+                        drop_from(mut v, rhs - 1)
                         pc = if hit {
                             pc + 1
                         } else {
@@ -856,21 +866,26 @@ fn execute(
                 },
                 WithNumber(b, y) => {
                     let top = list.len(v.stack) - 1
-                    settle(mut v, mut patterns, top)
                     if arithmetic(b) {
-                        let x = compute(b, number_at(v, top), y)?
+                        let x = compute(b, settled_number(mut v, mut patterns, top), y)?
                         v.stack[top] = Immediate(Numeric(x))
                         continue
                     }
-                    let hit = relation(
-                        b,
-                        match comparable_at(v, top) {
-                            Some(x) => compare_numbers(x, y),
-                            None => order.compare(display_at(v, top), display(Numeric(y)))
-                        },
-                    )
+                    let mut hit = false
+                    if let Some(x) = held(v, top) {
+                        hit = passes(x, b, y)
+                    } else {
+                        settle(mut v, mut patterns, top)
+                        hit = relation(
+                            b,
+                            match comparable_at(v, top) {
+                                Some(x) => compare_numbers(x, y),
+                                None => order.compare(display_at(v, top), display(Numeric(y)))
+                            },
+                        )
+                    }
                     if let Unless(end) = code[pc] {
-                        list.truncate(mut v.stack, top)
+                        drop_from(mut v, top)
                         pc = if hit {
                             pc + 1
                         } else {
@@ -882,14 +897,12 @@ fn execute(
                 },
                 Negate => {
                     let top = list.len(v.stack) - 1
-                    settle(mut v, mut patterns, top)
-                    let x = -number_at(v, top)
+                    let x = -settled_number(mut v, mut patterns, top)
                     v.stack[top] = Immediate(Numeric(x))
                 },
                 Positive => {
                     let top = list.len(v.stack) - 1
-                    settle(mut v, mut patterns, top)
-                    let x = number_at(v, top)
+                    let x = settled_number(mut v, mut patterns, top)
                     v.stack[top] = Immediate(Numeric(x))
                 },
                 Not => {
