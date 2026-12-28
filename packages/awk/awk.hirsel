@@ -66,7 +66,7 @@ pub opaque type Program {
     vm: Machine,
     patterns: List[sd.Matcher],
     reduction: Option[Reduction],
-    lf: scan.Literals,
+    rows: Option[Rows],
 }
 
 fn holds_byte(set: ByteSet, c: u8) -> bool {
@@ -479,7 +479,8 @@ pub fn compile(source: String) -> Result[Program, String] {
         patterns: take patterns,
         names: take names,
         code: take code,
-        rules: take rules,
+        rules: mut rules,
+        sources: take sources,
         edits,
         ..,
     ) = take c
@@ -501,15 +502,16 @@ pub fn compile(source: String) -> Result[Program, String] {
         ordinals: list.new(),
     )
     let reduction = plan_reduction(code, rules)
-    let lf = result.unwrap(scan.compile([b"\n"], 1, 1))
+    let fused = fuse(take code, mut rules)
+    let rows = plan_rows(fused, rules, sources)
     Ok(Program(
-        code: take code,
+        code: take fused,
         rules: take rules,
         names: take names,
         vm: take vm,
         patterns: take patterns,
         reduction,
-        lf: take lf,
+        rows: take rows,
     ))
 }
 

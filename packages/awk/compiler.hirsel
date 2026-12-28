@@ -36,6 +36,10 @@ type Op =
     | Boolean
     | Inc(bool, bool)
     | Assign(Option[Binary])
+    | Into(u64, Option[Binary])
+    | Arithmetic(List[Term])
+    | Test(u64, Binary, f64, u64)
+    | Count(u64, bool)
     | Jump(u64)
     | Unless(u64)
     | Short(bool, u64)
@@ -46,6 +50,15 @@ type Op =
     | Keys(u64)
     | NextKey(u64, u64)
     | NextRecord
+
+/// A step of arithmetic on a stack of numbers.
+type Term: plain =
+    Constant(f64)
+    | Global(u64)
+    | Input(u64)
+    | Combine(Binary)
+    | CombineWith(Binary, f64)
+    | Opposite
 
 type Rule {
     phase: Phase,
@@ -59,6 +72,7 @@ type Compiler {
     names: Map[String, u64],
     code: List[Op],
     patterns: List[sd.Matcher],
+    sources: List[String],
     rules: List[Rule],
     edits: bool,
 }
@@ -118,7 +132,7 @@ fn patch(mut c: Compiler, i: u64, condition: bool) {
 /// Whether running code from a position on leaves earlier operands as they were.
 fn pure(code: List[Op], from: u64) -> bool {
     for i in from .. list.len(code) {
-        if let Assign(_) | Inc(_, _) | Call(Split | Sub | Gsub, _) = code[i] {
+        if let Assign(_) | Into(_, _) | Inc(_, _) | Call(Split | Sub | Gsub, _) = code[i] {
             return false
         }
     }
@@ -148,6 +162,31 @@ fn erase(mut c: Compiler, at: u64) {
         } else if let Short(test, end) = c.code[i] {
             c.code[i] = Short(test, end - 1)
         }
+    }
+}
+
+/// Whether a word is one that awk keeps for its grammar.
+fn keyword(s: String) -> bool {
+    match s {
+        "BEGIN"
+            | "END"
+            | "break"
+            | "continue"
+            | "delete"
+            | "do"
+            | "else"
+            | "exit"
+            | "for"
+            | "function"
+            | "getline"
+            | "if"
+            | "in"
+            | "next"
+            | "print"
+            | "printf"
+            | "return"
+            | "while" => true,
+        _ => false
     }
 }
 
@@ -206,9 +245,11 @@ fn prefix(mut c: Compiler) -> Result[(), String] {
         },
         Quoted => emit(mut c, Text(take s)),
         Regexp => {
-            let m = sd.compile(posix(s), Extended, false)?
+            let source = posix(s)
+            let m = sd.compile(source, Extended, false)?
             let i = list.len(c.patterns)
             list.push(mut c.patterns, take m)
+            list.push(mut c.sources, take source)
             emit(mut c, Pattern(i))
         },
         Word => {
@@ -227,6 +268,8 @@ fn prefix(mut c: Compiler) -> Result[(), String] {
                 emit(mut c, Call(f, n))
             } else if s == "length" {
                 emit(mut c, Call(Length, 0))
+            } else if keyword(s) {
+                return Error("unexpected \(s)")
             } else {
                 let i = symbol(mut c.names, s)
                 if eat(mut c, "[") {
@@ -384,16 +427,21 @@ fn expression(mut c: Compiler, min: u64) -> Result[(), String] {
                 erase(mut c, at)
             }
             if rank == 1 {
-                emit(
-                    mut c,
-                    Assign(
-                        if op == "=" {
-                            None
-                        } else {
-                            Some(binary(op))
-                        },
-                    ),
-                )
+                let b = if op == "=" {
+                    None
+                } else {
+                    Some(binary(op))
+                }
+                if at == start + 1 {
+                    if let Var(i) = c.code[start] {
+                        if i > ORS {
+                            erase(mut c, start)
+                            emit(mut c, Into(i, b))
+                            continue
+                        }
+                    }
+                }
+                emit(mut c, Assign(b))
             } else {
                 let b: Binary = if rank == 8 {
                     Concat
@@ -547,6 +595,7 @@ fn parse(source: String) -> Result[Compiler, String] {
         names: map.new(),
         code: list.new(),
         patterns: list.new(),
+        sources: list.new(),
         rules: list.new(),
         edits: false,
     )
@@ -599,6 +648,10 @@ fn field_limit(code: List[Op], edits: bool) -> u64 {
             Field => return ALL_FIELDS,
             Call(_, _)
                 | Assign(_)
+                | Into(_, _)
+                | Arithmetic(_)
+                | Test(_, _, _, _)
+                | Count(_, _)
                 | Inc(_, _)
                 | Number(_)
                 | Text(_)
@@ -625,3 +678,143 @@ fn field_limit(code: List[Op], edits: bool) -> u64 {
 }
 
 const ALL_FIELDS: u64 = 0xffffffffffffffff
+
+const DEPTH: u64 = 8
+
+fn target(op: Op) -> Option[u64] {
+    if let Jump(end) | Unless(end) | Short(_, end) | NextKey(_, end) | Test(_, _, _, end) = op {
+        return Some(end)
+    }
+    None
+}
+
+fn aim(mut op: Op, moved: List[u64]) {
+    if let Jump(mut end)
+        | Unless(mut end)
+        | Short(_, mut end)
+        | NextKey(_, mut end)
+        | Test(_, _, _, mut end) = op {
+        end = moved[end]
+    }
+}
+
+fn term(op: Op) -> Option[Term] {
+    if let Number(x) = op {
+        return Some(Constant(x))
+    }
+    if let Var(i) = op {
+        return Some(Global(i))
+    }
+    if let Column(i) = op {
+        return Some(Input(i))
+    }
+    if let Negate = op {
+        return Some(Opposite)
+    }
+    if let BinaryOp(b) = op {
+        if arithmetic(b) {
+            return Some(Combine(b))
+        }
+    }
+    if let WithNumber(b, y) = op {
+        if arithmetic(b) {
+            return Some(CombineWith(b, y))
+        }
+    }
+    None
+}
+
+/// The terms of the longest run of arithmetic from a position on, and where it ends.
+fn terms(code: List[Op], crossed: List[bool], start: u64) -> (List[Term], u64) {
+    let mut run: List[Term] = list.new()
+    let mut size = 0u64
+    let mut depth = 0u64
+    let mut i = start
+    while i < list.len(code) && (i == start || !crossed[i]) {
+        let Some(step) = term(code[i]) else {
+            break
+        }
+        match step {
+            Constant(_) | Global(_) | Input(_) => {
+                depth += 1
+            },
+            Combine(_) => {
+                if depth < 2 {
+                    break
+                }
+                depth -= 1
+            },
+            CombineWith(_, _) | Opposite => if depth == 0 {
+                break
+            },
+        }
+        list.push(mut run, step)
+        if depth > DEPTH {
+            break
+        }
+        i += 1
+        if depth == 1 && i - start > 1 {
+            size = i - start
+        }
+    }
+    list.truncate(mut run, size)
+    (take run, start + size)
+}
+
+/// Joins instructions that often run together, where no jump lands between them.
+fn fuse(take code: List[Op], mut rules: List[Rule]) -> List[Op] {
+    let n = list.len(code)
+    let mut crossed: List[bool] = list.filled(n + 1, false)
+    for op in code {
+        if let Some(end) = target(op) {
+            crossed[end] = true
+        }
+    }
+    for rule in rules {
+        crossed[rule.start] = true
+    }
+    let mut out: List[Op] = list.with_capacity(n)
+    let mut moved: List[u64] = list.filled(n + 1, 0)
+    let mut i = 0u64
+    while i < n {
+        moved[i] = list.len(out)
+        let (run, end) = terms(code, crossed, i)
+        if end != i {
+            list.push(mut out, Arithmetic(take run))
+            i = end
+            continue
+        }
+        if let Var(k) = code[i] {
+            if i + 2 < n && !crossed[i + 1] && !crossed[i + 2] {
+                if let WithNumber(b, y) = code[i + 1] {
+                    if let Unless(end) = code[i + 2] {
+                        list.push(mut out, Test(k, b, y, end))
+                        i += 3
+                        continue
+                    }
+                }
+                if let Inc(up, _) = code[i + 1] {
+                    if let Discard = code[i + 2] {
+                        if k > ORS {
+                            list.push(mut out, Count(k, up))
+                            i += 3
+                            continue
+                        }
+                    }
+                }
+            }
+        }
+        list.push(mut out, replace(mut code[i], Discard))
+        i += 1
+    }
+    moved[n] = list.len(out)
+    for k in 0 .. list.len(out) {
+        aim(mut out[k], moved)
+    }
+    for k in 0 .. list.len(rules) {
+        let (start, stop) = (rules[k].start, rules[k].stop)
+        rules[k].start = moved[start]
+        rules[k].stop = moved[stop]
+    }
+    take out
+}

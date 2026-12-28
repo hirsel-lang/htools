@@ -162,11 +162,7 @@ fn text_call(v: Machine, f: Builtin, s: String, base: u64, n: u64) -> Result[Val
     }
     if f == Upper || f == Lower {
         let mut t = string.new()
-        if f == Upper {
-            string.push_upper(mut t, s)
-        } else {
-            string.push_lower(mut t, s)
-        }
+        push_case(mut t, s, f == Upper)
         return Ok(Str(take t))
     }
     if n < 2 {
@@ -434,25 +430,94 @@ fn update(
     Ok(())
 }
 
+/// Stores the top operand in a variable.
+fn store_into(
+    code: List[Op],
+    mut pc: u64,
+    mut v: Machine,
+    mut patterns: List[sd.Matcher],
+    dest: u64,
+) {
+    if let Variable(i) = v.stack[list.len(v.stack) - 1] {
+        if let Numeric(x) = v.vars[i] {
+            let _ = pop(mut v)
+            set_number(code, mut pc, mut v, dest, x)
+            return
+        }
+    }
+    let x = evaluate(mut v, mut patterns)
+    if !unused(code, mut pc) {
+        push(mut v, clone(x))
+    }
+    v.vars[dest] = take x
+}
+
+fn set_number(code: List[Op], mut pc: u64, mut v: Machine, dest: u64, x: f64) {
+    if let Numeric(mut old) = v.vars[dest] {
+        old = x
+    } else {
+        v.vars[dest] = Numeric(x)
+    }
+    if !unused(code, mut pc) {
+        push(mut v, Numeric(x))
+    }
+}
+
+fn calculate(v: Machine, terms: List[Term]) -> Result[f64, String] {
+    let mut below: Inline[f64, 8] = [0.0; 8]
+    let mut depth = 0u64
+    let mut x: f64 = 0.0
+    for term in terms {
+        match term {
+            Combine(b) => {
+                depth -= 1
+                x = compute(b, below[depth], x)?
+            },
+            CombineWith(b, y) => {
+                x = compute(b, x, y)?
+            },
+            Opposite => {
+                x = -x
+            },
+            Constant(_) | Global(_) | Input(_) => {
+                below[depth] = x
+                depth += 1
+                x = match term {
+                    Global(i) => numeric(v.vars[i]),
+                    Input(i) => input_number(column(v, i)),
+                    Constant(y) => y,
+                    Combine(_) | CombineWith(_, _) | Opposite => 0.0,
+                }
+            },
+        }
+    }
+    Ok(x)
+}
+
+/// Whether a variable stands in a relation to a number.
+fn passes(x: Value, b: Binary, y: f64) -> bool {
+    relation(
+        b,
+        match comparable(x) {
+            Some(known) => compare_numbers(known, y),
+            None => order.compare(display(x), display(Numeric(y)))
+        },
+    )
+}
+
 /// Appends the top operand to the variable holding the text below it, for `s = s x`.
 fn append(code: List[Op], mut pc: u64, mut v: Machine, mut patterns: List[sd.Matcher]) -> bool {
     let top = list.len(v.stack) - 1
-    let Assign(None) = code[pc] else {
+    let Into(dest, None) = code[pc] else {
         return false
     }
     let Discard = code[pc + 1] else {
         return false
     }
-    if top < 2 {
-        return false
-    }
     let Variable(i) = v.stack[top - 1] else {
         return false
     }
-    let Variable(dest) = v.stack[top - 2] else {
-        return false
-    }
-    if i != dest || i <= ORS {
+    if i != dest {
         return false
     }
     settle(mut v, mut patterns, top)
@@ -470,7 +535,7 @@ fn append(code: List[Op], mut pc: u64, mut v: Machine, mut patterns: List[sd.Mat
     }
     push_at(mut s, v, top)
     v.vars[i] = Str(take s)
-    list.truncate(mut v.stack, top - 2)
+    list.truncate(mut v.stack, top - 1)
     pc += 2
     true
 }
@@ -488,6 +553,8 @@ fn execute(
     code: List[Op],
     rules: List[Rule],
     phase: Phase,
+    // Whether the pattern before the one rule is known to match.
+    found: bool,
     mut v: Machine,
     mut patterns: List[sd.Matcher],
     mut out: String,
@@ -496,7 +563,11 @@ fn execute(
         if rule.phase != phase {
             continue
         }
-        let mut pc = rule.start
+        let mut pc = if found {
+            rule.start + 2
+        } else {
+            rule.start
+        }
         while pc < rule.stop {
             let op = code[pc]
             pc += 1
@@ -527,6 +598,34 @@ fn execute(
                 Inc(up, post) => increment(code, mut pc, mut v, mut patterns, up, post)?,
                 Assign(Some(b)) => update(code, mut pc, mut v, mut patterns, b)?,
                 Assign(None) => store(code, mut pc, mut v, mut patterns)?,
+                Into(dest, None) => store_into(code, mut pc, mut v, mut patterns, dest),
+                Into(dest, Some(b)) => {
+                    let top = list.len(v.stack) - 1
+                    settle(mut v, mut patterns, top)
+                    let x = compute(b, numeric(v.vars[dest]), number_at(v, top))?
+                    let _ = pop(mut v)
+                    set_number(code, mut pc, mut v, dest, x)
+                },
+                Arithmetic(terms) => {
+                    let x = calculate(v, terms)?
+                    if let Into(dest, b) = code[pc] {
+                        pc += 1
+                        let sum = match b {
+                            Some(op) => compute(op, numeric(v.vars[dest]), x)?,
+                            None => x
+                        }
+                        set_number(code, mut pc, mut v, dest, sum)
+                    } else {
+                        push(mut v, Numeric(x))
+                    }
+                },
+                Test(i, b, y, end) => if !passes(v.vars[i], b, y) {
+                    pc = end
+                },
+                Count(i, up) => {
+                    let x = step(numeric(v.vars[i]), up)
+                    v.vars[i] = Numeric(x)
+                },
                 BinaryOp(b) => {
                     if b == Concat {
                         if !append(code, mut pc, mut v, mut patterns) {
@@ -660,20 +759,24 @@ fn execute(
 }
 
 pub fn begin(mut p: Program, mut out: String) -> Result[(), String] {
-    execute(p.code, p.rules, Begin, mut p.vm, mut p.patterns, mut out)
+    execute(p.code, p.rules, Begin, false, mut p.vm, mut p.patterns, mut out)
 }
 
 pub fn record(mut p: Program, line: String, mut out: String) -> Result[(), String] {
+    next_record(mut p, line, false, mut out)
+}
+
+fn next_record(mut p: Program, line: String, found: bool, mut out: String) -> Result[(), String] {
     let nr = numeric(p.vm.vars[NR]) + 1.0
     let fnr = numeric(p.vm.vars[FNR]) + 1.0
     p.vm.vars[NR] = Numeric(nr)
     p.vm.vars[FNR] = Numeric(fnr)
     set_record(mut p.vm, line)
-    execute(p.code, p.rules, Record, mut p.vm, mut p.patterns, mut out)
+    execute(p.code, p.rules, Record, found, mut p.vm, mut p.patterns, mut out)
 }
 
 pub fn finish(mut p: Program, mut out: String) -> Result[(), String] {
-    execute(p.code, p.rules, End, mut p.vm, mut p.patterns, mut out)
+    execute(p.code, p.rules, End, false, mut p.vm, mut p.patterns, mut out)
 }
 
 pub fn needs_input(p: Program) -> bool {

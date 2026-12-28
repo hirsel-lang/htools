@@ -104,6 +104,14 @@ fn conversions_and_rounding() {
         )
             == "test:0007 1.25 2 2.000000 %\n1e+06\n",
     )
+    assert(
+        run_case(
+            "BEGIN{x=2^40;a[x]=1;for(k in a)print k,x \"\",-x*5,2^31,2^53;for(i=3;i>0;i--){y=(y+i)*2-x%(i+4);if(y<0)y=-y/4;n++}print y,n}",
+            " ",
+            [],
+        )
+            == "1099511627776 1099511627776 -5497558138880 2147483648 9007199254740992\n17 3\n",
+    )
 }
 
 @test
@@ -123,6 +131,11 @@ fn regex_and_string_functions() {
             [],
         )
             == "2 AA bb\nbc 3 3\n",
+    )
+    // One character for one, as gawk maps them.
+    assert(
+        run_case("{print toupper($0),tolower($0)}", " ", ["aßÿﬁŉΐ", "ᾳᾀᾨ", "İIÀẞ"])
+            == "AßŸﬁŉΐ aßÿﬁŉΐ\nᾼᾈᾨ ᾳᾀᾠ\nİIÀẞ iiàß\n",
     )
     assert(
         run_case(
@@ -210,6 +223,15 @@ fn chunked_reductions_match_record_vm() {
         "{v+=$2; v++}",
         "$2>0 {v+=$1}",
         "NR>1 || $2==2 {v++}",
+        "",
+        "/0/ {v++}",
+        "/0/ {v+=NR; NR+=2}",
+        "/x*/ {v++}",
+        "/[^0-9]0/ {v++}",
+        "/[^,]*.0/ {v++}",
+        "/[\\t- ]/ {v++}",
+        "/^.,[^b]/ {v++}",
+        "/$/ {v++}",
     ] {
         let source = "\(rule) END{print v,NR,FNR,NF,$0,$NF}"
         let expected = run_case(source, ",", rows)
