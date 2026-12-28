@@ -20,30 +20,30 @@ fn run(argv: Args, input: Stdin, out: Stdout, root: Dir) -> Result[(), String] w
     while i < args.len(argv) {
         let arg = option.unwrap(args.get(argv, i))
         i += 1
-        if arg == "--help" || arg == "-h" {
-            stdout.write_line(out, usage()) ?=> |_| "cannot write output"
-            return Ok(())
-        } else if arg == "--check"
-            || arg == "--get"
-            || arg == "--set"
-            || arg == "--json"
-            || arg == "--fmt" {
-            if mode != "" {
-                return Error(usage())
-            }
-            mode = string.from(arg)
-            if arg == "--get" || arg == "--set" {
-                let Some(v) = args.get(argv, i) else {
+        match arg {
+            "--help" | "-h" => {
+                stdout.write_line(out, usage()) ?=> |_| "cannot write output"
+                return Ok(())
+            },
+            "--check" | "--get" | "--set" | "--json" | "--fmt" => {
+                if mode != "" {
                     return Error(usage())
                 }
-                value = string.from(v)
-                i += 1
-            }
-        } else {
-            if path != "" || (arg != "-" && std.string.starts_with(arg, "-")) {
-                return Error(usage())
-            }
-            path = string.from(arg)
+                mode = string.from(arg)
+                if arg == "--get" || arg == "--set" {
+                    let Some(v) = args.get(argv, i) else {
+                        return Error(usage())
+                    }
+                    value = string.from(v)
+                    i += 1
+                }
+            },
+            _ => {
+                if path != "" || (arg != "-" && std.string.starts_with(arg, "-")) {
+                    return Error(usage())
+                }
+                path = string.from(arg)
+            },
         }
     }
     if path == "" {

@@ -26,27 +26,30 @@ fn keyword(word: String, language: String) -> bool {
     if language == "json" {
         return word == "true" || word == "false" || word == "null"
     }
-    word == "fn"
-        || word == "let"
-        || word == "mut"
-        || word == "pub"
-        || word == "struct"
-        || word == "enum"
-        || word == "impl"
-        || word == "return"
-        || word == "if"
-        || word == "else"
-        || word == "for"
-        || word == "while"
-        || word == "import"
-        || word == "from"
-        || word == "class"
-        || word == "def"
-        || word == "func"
-        || word == "package"
-        || word == "SELECT"
-        || word == "FROM"
-        || word == "WHERE"
+    match word {
+        "fn"
+            | "let"
+            | "mut"
+            | "pub"
+            | "struct"
+            | "enum"
+            | "impl"
+            | "return"
+            | "if"
+            | "else"
+            | "for"
+            | "while"
+            | "import"
+            | "from"
+            | "class"
+            | "def"
+            | "func"
+            | "package"
+            | "SELECT"
+            | "FROM"
+            | "WHERE" => true,
+        _ => false,
+    }
 }
 
 pub fn use_color(mode: String, terminal: bool) -> bool {

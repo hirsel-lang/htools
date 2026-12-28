@@ -262,11 +262,10 @@ fn lex(s: String) -> Result[List[Token], String] {
         }
         let text = string.slice(s, start, i)
         operand = if kind == Word {
-            text == "print"
-                || text == "printf"
-                || text == "else"
-                || text == "return"
-                || text == "do"
+            match text {
+                "print" | "printf" | "else" | "return" | "do" => true,
+                _ => false,
+            }
         } else {
             kind == Symbol && text != ")" && text != "]" && text != "++" && text != "--"
         }

@@ -72,33 +72,37 @@ fn parse(argv: Args) -> Result[Command, ()] {
             let b = string.as_bytes(arg)
             for j in 1u64 .. list.len(b) {
                 let flag = b[j]
-                if flag == b'n' {
-                    command.options.numeric = true
-                } else if flag == b'r' {
-                    command.options.reverse = true
-                } else if flag == b'u' {
-                    command.options.unique = true
-                } else if flag == b'o' || flag == b'k' || flag == b't' {
-                    let value = if j + 1 < list.len(b) {
-                        clone(string.slice(arg, j + 1, list.len(b)))
-                    } else {
-                        let next = args.get(argv, i) ?=> |_| ()
-                        i += 1
-                        clone(next)
-                    }
-                    if flag == b'o' {
-                        command.output = Some(take value)
-                    } else if flag == b'k' {
-                        parse_key(mut command.options, value)?
-                    } else {
-                        if string.byte_len(value) != 1 {
-                            return Error(())
+                match flag {
+                    b'n' => {
+                        command.options.numeric = true
+                    },
+                    b'r' => {
+                        command.options.reverse = true
+                    },
+                    b'u' => {
+                        command.options.unique = true
+                    },
+                    b'o' | b'k' | b't' => {
+                        let value = if j + 1 < list.len(b) {
+                            clone(string.slice(arg, j + 1, list.len(b)))
+                        } else {
+                            let next = args.get(argv, i) ?=> |_| ()
+                            i += 1
+                            clone(next)
                         }
-                        command.options.separator = Some(string.as_bytes(value)[0])
-                    }
-                    break
-                } else {
-                    return Error(())
+                        if flag == b'o' {
+                            command.output = Some(take value)
+                        } else if flag == b'k' {
+                            parse_key(mut command.options, value)?
+                        } else {
+                            if string.byte_len(value) != 1 {
+                                return Error(())
+                            }
+                            command.options.separator = Some(string.as_bytes(value)[0])
+                        }
+                        break
+                    },
+                    _ => return Error(()),
                 }
             }
         }
