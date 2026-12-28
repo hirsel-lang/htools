@@ -206,7 +206,7 @@ fn prefix(mut c: Compiler) -> Result[(), String] {
         },
         Quoted => emit(mut c, Text(take s)),
         Regexp => {
-            let m = sd.compile(s, Extended, false)?
+            let m = sd.compile(posix(s), Extended, false)?
             let i = list.len(c.patterns)
             list.push(mut c.patterns, take m)
             emit(mut c, Pattern(i))

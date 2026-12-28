@@ -88,20 +88,41 @@ fn substitute(
     }
     settle(mut v, mut patterns, base + 1)
     settle(mut v, mut patterns, base + 2)
-    let rep = sd.replacement(display_at(v, base + 1), Extended)
+    let known = match text_at(v, base + 1) {
+        Some(s) => s == v.replacement_source,
+        None => false
+    }
+    if !known {
+        let source = display_at(v, base + 1)
+        v.replacement = sd.replacement(source, Extended)
+        v.replacement_source = take source
+    }
     let limit = if global {
         0u64
     } else {
         1u64
     }
-    let mut out = string.new()
     let i = pattern_at(mut v, mut patterns, base)?
+    let mut out = replace(mut v.spare_line, "")
+    string.clear(mut out)
     let count = match text_at(v, base + 2) {
-        Some(s) => sd.rewrite(mut patterns[i], rep, s, 0, limit, mut out),
-        None => sd.rewrite(mut patterns[i], rep, display_at(v, base + 2), 0, limit, mut out)
+        Some(s) => sd.rewrite(mut patterns[i], v.replacement, s, 0, limit, mut out),
+        None => sd.rewrite(
+            mut patterns[i],
+            v.replacement,
+            display_at(v, base + 2),
+            0,
+            limit,
+            mut out,
+        )
     }
     let target = pop(mut v)
-    if count > 0 {
+    if count == 0 {
+        v.spare_line = take out
+    } else if let ColumnRef(0) = target {
+        v.spare_line = replace(mut v.line, take out)
+        split_record(mut v)
+    } else {
         assign(mut v, target, Str(take out))?
     }
     if n == 3 {
@@ -171,6 +192,14 @@ fn text_call(v: Machine, f: Builtin, s: String, base: u64, n: u64) -> Result[Val
     Ok(Str(string.from(cut(s, number_at(v, base + 1), count))))
 }
 
+/// How many elements the array named by the top operand has, 0 for any other operand.
+fn elements(v: Machine) -> u64 {
+    let Variable(i) = v.stack[list.len(v.stack) - 1] else {
+        return 0
+    }
+    std.map.len(v.arrays[i])
+}
+
 /// Replaces a function's operands with its result.
 fn call(mut v: Machine, mut patterns: List[sd.Matcher], f: Builtin, n: u64) -> Result[(), String] {
     let x = if f == Split {
@@ -179,6 +208,8 @@ fn call(mut v: Machine, mut patterns: List[sd.Matcher], f: Builtin, n: u64) -> R
         substitute(mut v, mut patterns, n, f == Gsub)?
     } else if f == Length && n == 0 {
         scalar(string.scalar_count(v.line))
+    } else if f == Length && n == 1 && elements(v) != 0 {
+        scalar(elements(v))
     } else if n == 0 {
         return Error("missing function argument")
     } else {
@@ -329,7 +360,9 @@ fn increment(
         old
     }
     if unused(code, mut pc) {
-        let _ = pop(mut v)
+        if let Cell(_, take key) = pop(mut v) {
+            v.spare_key = take key
+        }
     } else {
         v.stack[top] = Immediate(Numeric(
             if post {
@@ -482,10 +515,12 @@ fn execute(
                 Element(i) => {
                     let top = list.len(v.stack) - 1
                     settle(mut v, mut patterns, top)
-                    let key = if let Immediate(Str(mut s)) = v.stack[top] {
-                        take_text(mut s)
+                    let mut key = replace(mut v.spare_key, "")
+                    if let Immediate(Str(mut s)) = v.stack[top] {
+                        key = take_text(mut s)
                     } else {
-                        display_at(v, top)
+                        string.clear(mut key)
+                        push_at(mut key, v, top)
                     }
                     v.stack[top] = Cell(i, take key)
                 },

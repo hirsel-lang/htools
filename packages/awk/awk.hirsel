@@ -49,6 +49,10 @@ type Machine {
     fields: List[Span],
     spare_line: String,
     spare_fields: List[Span],
+    spare_key: String,
+    // What the last substitution put in, and its source.
+    replacement: sd.Replacement,
+    replacement_source: String,
     field_limit: u64,
     sep: Separator,
     computed: Map[String, u64],
@@ -121,11 +125,7 @@ fn separator(s: String) -> Result[Separator, String] {
     if let Some(take plain) = plain_separator(s) {
         return Ok(take plain)
     }
-    Ok(Expression(sd.compile(s, Extended, false)?))
-}
-
-fn space(b: u8) -> bool {
-    b == b' ' || b == b'\t' || b == b'\n'
+    Ok(Expression(sd.compile(posix(s), Extended, false)?))
 }
 
 fn split_regex(s: String, mut m: sd.Matcher, mut fields: List[Span], limit: u64) {
@@ -161,18 +161,34 @@ fn split_fields(s: String, mut sep: Separator, mut fields: List[Span], limit: u6
     let mut i = 0u64
     match sep {
         Whitespace => {
-            while list.len(fields) < limit {
-                while i < size && b[i] <= b' ' && space(b[i]) {
-                    i += 1
+            let mut lo = 0u64
+            // Whether the byte before is a space, as a bit.
+            let mut gap = 1u64
+            while i < size {
+                let end = order.min(size, i + 64)
+                let gaps = list.byte_mask4(b, i, end, b' ', b'\t', b'\n', b'\n')
+                // Fields begin and end where a space and another byte meet.
+                let mut edges = gaps ^ (gaps << 1 | gap)
+                if end - i < 64 {
+                    edges &= (1 << (end - i)) - 1
                 }
-                if i == size {
-                    break
+                while edges != 0 {
+                    let at = i + int.widen(int.trailing_zeros(edges))
+                    edges &= edges - 1
+                    if gap == 1 {
+                        lo = at
+                    } else {
+                        list.push(mut fields, Span(lo, hi: at))
+                        if list.len(fields) == limit {
+                            return
+                        }
+                    }
+                    gap ^= 1
                 }
-                let lo = i
-                while i < size && (b[i] > b' ' || !space(b[i])) {
-                    i += 1
-                }
-                list.push(mut fields, Span(lo, hi: i))
+                i = end
+            }
+            if gap == 0 {
+                list.push(mut fields, Span(lo, hi: size))
             }
         },
         Single(delim) => {
@@ -221,7 +237,11 @@ fn split_fields(s: String, mut sep: Separator, mut fields: List[Span], limit: u6
 fn set_record(mut v: Machine, s: String) {
     string.clear(mut v.line)
     string.push(mut v.line, s)
-    split_fields(s, mut v.sep, mut v.fields, v.field_limit)
+    split_record(mut v)
+}
+
+fn split_record(mut v: Machine) {
+    split_fields(v.line, mut v.sep, mut v.fields, v.field_limit)
     v.vars[NF] = scalar(list.len(v.fields))
 }
 
@@ -330,7 +350,7 @@ fn computed(
     if let Some(i) = map.get(v.computed, source) {
         return Ok(i)
     }
-    let m = sd.compile(source, Extended, false)?
+    let m = sd.compile(posix(source), Extended, false)?
     let count = map.len(v.computed)
     if count == 64 {
         list.truncate(mut patterns, list.len(patterns) - count)
@@ -472,6 +492,9 @@ pub fn compile(source: String) -> Result[Program, String] {
         fields: list.new(),
         spare_line: "",
         spare_fields: list.new(),
+        spare_key: "",
+        replacement: sd.replacement("", Extended),
+        replacement_source: "",
         field_limit: field_limit(code, edits),
         sep: Whitespace,
         computed: map.new(),
