@@ -13,10 +13,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/html",
                 major: 2,
-                root: "sha256:6cea280897a6cf202550fc86e24965c5f72fbbbbfa6836ac3fef1bb952c80f1e",
+                root: "sha256:7e42f6cda68fddcd0d4786beb891a436f0e37c948188f6cd31aed5a37fc194fa",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/html",
-                    rev: "ef82d16db946aa4c4be4b10765b94a1ae9b04199",
+                    rev: "e119539b93362a53e6aa36cef9d89b35458a7c93",
                 ),
                 authority: [],
             ),
