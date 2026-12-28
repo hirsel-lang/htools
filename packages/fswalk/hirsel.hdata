@@ -1,7 +1,7 @@
 pkg_v1.Package(
     name: "hirsel.ai/fswalk",
     version: "0.1.0",
-    min_hirsel: "0.6.0",
+    min_hirsel: "0.7.0",
     description: Some(
         "Fast parallel directory walker with glob, gitignore, extension, and disk-usage accounting.",
     ),
@@ -26,10 +26,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/regex",
                 major: 2,
-                root: "sha256:3babbabc033729c1861789f9bcc7a15044a24d65f0f0215254726450ec001f24",
+                root: "sha256:266015fbaecc340256a53d3112db0004b243ce4ebfe9e5c37741070317b1634a",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/regex",
-                    rev: "a2ef7eedc4d67ef5625da37c842a13c580ec8d8b",
+                    rev: "5ef2e161202136c2679c472b1eab5e4ed8e1bd1b",
                 ),
                 authority: [],
             ),
@@ -39,10 +39,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/scan_files",
                 major: 1,
-                root: "sha256:14c7218b3d5bd0acbd6aab8c28252e942bc6a5b2f02a3891ab665be47d80f911",
+                root: "sha256:553863c2a3fe665bef2e8f71cf326bfe794532501beb26d152af7aa25241be52",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/formats",
-                    rev: "128df8d9ea3f1c18620c4d8b0513673a14ab49e3",
+                    rev: "b4138fc0cf2c674a8b91a1791d9234d8eda2376b",
                     dir: Some("packages/scan_files"),
                 ),
                 authority: [Dir, Tasks, Cores],

@@ -64,6 +64,9 @@ fn repeated_feeds_keep_partial_records() {
 @test
 fn conversions() {
     check_chunks(Format(9), b"x,y\n\"one,two\",\"x\ty\"\n", "x\ty\none,two\t\"x\ty\"\n")
+    let mixed = b"x,y\na\tb,c\n,\n1,\"q,r\"\n5,\xc3\xa9\n"
+    check_chunks(Format(9), mixed, "x\ty\n\"a\tb\"\tc\n\t\n1\tq,r\n5\té\n")
+    check_chunks(Format(44), mixed, "x,y\na\tb,c\n,\n1,\"q,r\"\n5,é\n")
     check_chunks(
         Json,
         b"key,n\n\"a\nb\",1\n\"c\"\"d\",2",

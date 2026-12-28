@@ -1,22 +1,17 @@
-fn parse(source: String) -> Result[markdown.Tree, String] {
+fn budget(source: String) -> markdown.ParseBudget {
     let n = string.byte_len(source)
-    let budget = markdown.ParseBudget(source_bytes: n, work_items: 4096 + 64 * n, nesting: 128)
-    Ok(markdown.parse(source, CommonMark, budget) ?=> |_| "Markdown parse limit exceeded")
+    markdown.ParseBudget(source_bytes: n, work_items: 4096 + 64 * n, nesting: 128)
 }
 
 pub fn render_html(source: String, trusted: bool) -> Result[Bytes, String] {
-    let tree = parse(source)?
-    let mut out: Bytes = list.with_capacity(string.byte_len(source))
-    markdown.render(
-        mut out,
-        tree,
-        if trusted {
-            Trusted
-        } else {
-            Omit
-        },
-    )
-        ?=> |_| "invalid Markdown tree"
+    let mut out: Bytes = list.new()
+    let policy: markdown.RawHtml = if trusted {
+        Trusted
+    } else {
+        Omit
+    }
+    markdown.html(mut out, source, CommonMark, budget(source), policy)
+        ?=> |_| "Markdown parse limit exceeded"
     Ok(take out)
 }
 
@@ -59,7 +54,7 @@ fn styled(parent: term.Style, kind: markdown.Kind) -> term.Style {
         Document
             | Paragraph
             | ListBlock(_, _, _)
-            | Item
+            | Item(_)
             | HtmlBlock(_)
             | ThematicBreak
             | Text(_)
@@ -67,6 +62,15 @@ fn styled(parent: term.Style, kind: markdown.Kind) -> term.Style {
             | HardBreak
             | HtmlInline(_)
             | Image(_, _)
+            | Table
+            | TableHead
+            | TableRow
+            | TableCell(_)
+            | TableHeaderCell(_)
+            | FootnoteDefinition(_)
+            | FootnoteReference(_)
+            | TaskListMarker(_)
+            | Strikethrough
             | Wikilink(_, _) => {},
     }
     st
@@ -80,7 +84,7 @@ fn children(tree: markdown.Tree, node: u64, parent: term.Style, mut out: String)
             | Paragraph
             | Heading(_, _)
             | BlockQuote
-            | Item
+            | Item(_)
             | CodeBlock(_, _)
             | HtmlBlock(_)
             | ThematicBreak
@@ -93,6 +97,15 @@ fn children(tree: markdown.Tree, node: u64, parent: term.Style, mut out: String)
             | Strong
             | Link(_, _)
             | Image(_, _)
+            | Table
+            | TableHead
+            | TableRow
+            | TableCell(_)
+            | TableHeaderCell(_)
+            | FootnoteDefinition(_)
+            | FootnoteReference(_)
+            | TaskListMarker(_)
+            | Strikethrough
             | Wikilink(_, _) => 0u64,
     }
     while i != 0 {
@@ -104,7 +117,7 @@ fn children(tree: markdown.Tree, node: u64, parent: term.Style, mut out: String)
                 line(mut out)
                 string.push(mut out, "│ ")
             },
-            Item => {
+            Item(_) => {
                 line(mut out)
                 if let ListBlock(true, _, _) = tree.nodes[node].kind {
                     string.push(mut out, "\(number). ")
@@ -128,6 +141,15 @@ fn children(tree: markdown.Tree, node: u64, parent: term.Style, mut out: String)
                 | Strong
                 | Link(_, _)
                 | Image(_, _)
+                | Table
+                | TableHead
+                | TableRow
+                | TableCell(_)
+                | TableHeaderCell(_)
+                | FootnoteDefinition(_)
+                | FootnoteReference(_)
+                | TaskListMarker(_)
+                | Strikethrough
                 | Wikilink(_, _) => {},
         }
         if st != parent {
@@ -145,13 +167,22 @@ fn children(tree: markdown.Tree, node: u64, parent: term.Style, mut out: String)
                 | Heading(_, _)
                 | BlockQuote
                 | ListBlock(_, _, _)
-                | Item
+                | Item(_)
                 | HtmlBlock(_)
                 | HtmlInline(_)
                 | Emphasis
                 | Strong
                 | Link(_, _)
                 | Image(_, _)
+                | Table
+                | TableHead
+                | TableRow
+                | TableCell(_)
+                | TableHeaderCell(_)
+                | FootnoteDefinition(_)
+                | FootnoteReference(_)
+                | TaskListMarker(_)
+                | Strikethrough
                 | Wikilink(_, _) => {},
         }
         if n.first != 0 {
@@ -172,7 +203,7 @@ fn children(tree: markdown.Tree, node: u64, parent: term.Style, mut out: String)
             },
             Paragraph => line(mut out),
             Heading(_, _) => line(mut out),
-            Item => line(mut out),
+            Item(_) => line(mut out),
             BlockQuote => line(mut out),
             Document
                 | ListBlock(_, _, _)
@@ -187,6 +218,15 @@ fn children(tree: markdown.Tree, node: u64, parent: term.Style, mut out: String)
                 | Emphasis
                 | Strong
                 | Image(_, _)
+                | Table
+                | TableHead
+                | TableRow
+                | TableCell(_)
+                | TableHeaderCell(_)
+                | FootnoteDefinition(_)
+                | FootnoteReference(_)
+                | TaskListMarker(_)
+                | Strikethrough
                 | Wikilink(_, _) => {},
         }
         i = n.next
@@ -197,7 +237,8 @@ pub fn render_ansi(source: String, width: u64) -> Result[String, String] {
     if width == 0 {
         return Error("width must be positive")
     }
-    let tree = parse(source)?
+    let tree = markdown.parse(source, CommonMark, budget(source))
+        ?=> |_| "Markdown parse limit exceeded"
     let mut out = string.with_capacity(string.byte_len(source))
     let plain = term.Style(fg: None, bold: false, dim: false, underline: false)
     children(tree, 0, plain, mut out)

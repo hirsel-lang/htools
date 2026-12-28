@@ -1,7 +1,7 @@
 pkg_v1.Package(
     name: "hirsel.ai/sd",
     version: "0.1.0",
-    min_hirsel: "0.6.0",
+    min_hirsel: "0.7.0",
     description: Some("Streaming literal and regular expression find-and-replace engine."),
     charge: ChargeV1,
     sources: [("sd.hirsel", "sd")],
@@ -11,10 +11,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/regex",
                 major: 2,
-                root: "sha256:3babbabc033729c1861789f9bcc7a15044a24d65f0f0215254726450ec001f24",
+                root: "sha256:266015fbaecc340256a53d3112db0004b243ce4ebfe9e5c37741070317b1634a",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/regex",
-                    rev: "a2ef7eedc4d67ef5625da37c842a13c580ec8d8b",
+                    rev: "5ef2e161202136c2679c472b1eab5e4ed8e1bd1b",
                 ),
                 authority: [],
             ),

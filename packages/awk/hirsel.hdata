@@ -1,7 +1,7 @@
 pkg_v1.Package(
     name: "hirsel.ai/awk",
     version: "0.1.0",
-    min_hirsel: "0.6.0",
+    min_hirsel: "0.7.0",
     description: Some("POSIX awk parser, typed bytecode compiler, and VM."),
     charge: ChargeV1,
     sources: [
@@ -18,10 +18,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/scan",
                 major: 1,
-                root: "sha256:5182a86dd6ce10bf491e072e124dc830c5043c7611237d7b6247d8a7bb9cdeae",
+                root: "sha256:548657f93e14939b0fbaa4efb5cbfdcf325e28c70008d7e5dbe05767e78ff08c",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/formats",
-                    rev: "368f41572ea0f2f5c68de33116bc2d0c8aaeb696",
+                    rev: "b4138fc0cf2c674a8b91a1791d9234d8eda2376b",
                     dir: Some("packages/scan"),
                 ),
                 authority: [],

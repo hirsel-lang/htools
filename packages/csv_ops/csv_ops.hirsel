@@ -117,6 +117,14 @@ fn decode(data: Bytes, field: csv.Field, mut scratch: String) -> Result[(), Stri
     Ok(())
 }
 
+// The text of a field as it stands in the row: its value unless it is quoted.
+fn plain(data: Bytes, f: csv.Field) -> Result[View[String], String] in data {
+    match string.view_utf8(list.slice(data, f.span.start, f.span.end)) {
+        Some(text) => Ok(text),
+        None => Error("invalid UTF-8 field"),
+    }
+}
+
 fn prepare_json_keys(mut names: List[String]) -> Result[(), String] {
     let n = list.len(names)
     let mut seen: Map[String, bool] = map.new()
@@ -370,8 +378,13 @@ fn write_row(
                 } else if i > 0 {
                     string.push(mut out, ",")
                 }
-                decode(data, fields[i], mut s.scratch)?
-                std.json.push_quoted(mut out, s.scratch)
+                let f = fields[i]
+                if f.quoted {
+                    decode(data, f, mut s.scratch)?
+                    std.json.push_quoted(mut out, s.scratch)
+                } else {
+                    std.json.push_quoted(mut out, plain(data, f)?)
+                }
             }
             string.push(
                 mut out,
@@ -384,6 +397,48 @@ fn write_row(
             return Ok(())
         },
     }
+    let whole = if let Select(_) = s.opts.operation {
+        false
+    } else {
+        true
+    }
+    if whole && size > 0 && !fields[0].quoted {
+        // A row that holds no quote and no new delimiter needs no quoting either.
+        let lo = fields[0].span.start
+        let hi = fields[size - 1].span.end
+        let kept = s.opts.delimiter
+        if hi > lo
+            && list.find_byte2(
+                data,
+                lo,
+                hi,
+                b'"',
+                if delimiter == kept {
+                    b'"'
+                } else {
+                    delimiter
+                },
+            )
+                == None {
+            let Some(row) = string.view_utf8(list.slice(data, lo, hi)) else {
+                return Error("invalid UTF-8 field")
+            }
+            if delimiter == kept {
+                string.push(mut out, row)
+            } else {
+                let mark = option.unwrap(char.from_u32(int.widen(delimiter)))
+                for i in 0u64 .. size {
+                    if i > 0 {
+                        string.push_char(mut out, mark)
+                    }
+                    let span = fields[i].span
+                    string.push(mut out, string.slice(row, span.start - lo, span.end - lo))
+                }
+            }
+            string.push(mut out, "\n")
+            return Ok(())
+        }
+    }
     let mut w = csv.writer(csv.Dialect(delimiter, crlf: false))
     for i in 0u64 .. size {
         let col = if let Select(_) = s.opts.operation {
@@ -394,8 +449,13 @@ fn write_row(
         if col >= list.len(fields) {
             return Error("missing selected column")
         }
-        decode(data, fields[col], mut s.scratch)?
-        csv.field(mut w, mut out, s.scratch)
+        let f = fields[col]
+        if f.quoted {
+            decode(data, f, mut s.scratch)?
+            csv.field(mut w, mut out, s.scratch)
+        } else {
+            csv.field(mut w, mut out, plain(data, f)?)
+        }
     }
     csv.end(mut w, mut out)
     Ok(())
