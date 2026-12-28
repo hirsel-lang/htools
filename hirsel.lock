@@ -138,8 +138,8 @@ pkg_v1.Lock(
         ("hirsel.ai/scan_files@1", LockRow(
             kind: Published(
                 version: "1.0.0",
-                root: "sha256:553863c2a3fe665bef2e8f71cf326bfe794532501beb26d152af7aa25241be52",
-                source: Git(url: "https://github.com/hirsel-lang/formats", rev: "b4138fc0cf2c674a8b91a1791d9234d8eda2376b", dir: Some("packages/scan_files")),
+                root: "sha256:228c2cbe7cf26853718cc4b54f1454ae5b4286d6a5b418e9a74bddea1d913da8",
+                source: Git(url: "https://github.com/hirsel-lang/formats", rev: "ca838bb2cbce10d13fcf82d02b21d1424b885bea", dir: Some("packages/scan_files")),
             ),
             edges: ["hirsel.ai/lz4@1", "hirsel.ai/scan@1", "std@1"],
         )),

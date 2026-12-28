@@ -58,12 +58,12 @@ fn child_rules_override_parent_relative_to_their_base() {
 }
 
 @test
-fn usage_rounds_per_entry_and_human_rounds_up() {
-    let mut sum = usage(Directory, 4096)
-    for n in [0u64, 1u64, 4096u64, 4097u64] {
-        add(mut sum, usage(File, n))
+fn usage_counts_allocated_blocks_and_human_rounds_up() {
+    let mut sum = usage(Directory, 4096, 8)
+    for (size, blocks) in [(0u64, 0u64), (1u64, 8u64), (104857600u64, 8u64), (4097u64, 16u64)] {
+        add(mut sum, usage(File, size, blocks))
     }
-    assert(sum.apparent == 8194 && sum.allocated == 20480)
+    assert(sum.apparent == 104861698 && sum.allocated == 20480)
     assert(human(4096) == "4.0K")
     assert(human(2047) == "2.0K")
     assert(human(10241) == "11K")
@@ -71,14 +71,16 @@ fn usage_rounds_per_entry_and_human_rounds_up() {
 }
 
 @test
-fn distinct_inodes_count_once_and_unknown_inodes_always_count() {
-    let mut seen: std.set.Set[u64] = std.set.new()
-    for i in 1u64 .. 128 {
-        assert(first_link(mut seen, i))
-        assert(first_link(mut seen, 0))
+fn links_are_known_by_device_and_inode_and_unknown_inodes_always_count() {
+    let mut seen: std.set.Set[(u64, u64)] = std.set.new()
+    for dev in 1u64 .. 3 {
+        for i in 1u64 .. 128 {
+            assert(first_link(mut seen, dev, i))
+            assert(first_link(mut seen, dev, 0))
+        }
     }
     for i in 1u64 .. 128 {
-        assert(!first_link(mut seen, 128 - i))
-        assert(first_link(mut seen, 0))
+        assert(!first_link(mut seen, 2, 128 - i))
+        assert(first_link(mut seen, 2, 0))
     }
 }

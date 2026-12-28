@@ -151,24 +151,19 @@ pub type Usage {
     allocated: u64
 }
 
-fn usage(kind: FileKind, size: u64) -> Usage {
-    let blocks = if kind == Other || (kind == Symlink && size < 60) {
-        0u64
-    } else {
-        (size + 4095) / 4096
-    }
+fn usage(kind: FileKind, size: u64, blocks: u64) -> Usage {
     Usage(
         apparent: if kind == Directory || kind == Other {
             0
         } else {
             size
         },
-        allocated: blocks * 4096,
+        allocated: blocks * 512,
     )
 }
 
-fn first_link(mut seen: std.set.Set[u64], inode: u64) -> bool {
-    inode == 0 || std.set.insert(mut seen, inode)
+fn first_link(mut seen: std.set.Set[(u64, u64)], dev: u64, inode: u64) -> bool {
+    inode == 0 || std.set.insert(mut seen, (dev, inode))
 }
 
 fn add(mut total: Usage, amount: Usage) {
@@ -202,19 +197,18 @@ fn traverse(
     emit: scoped fn(Entry, Usage) -> Result[(), String] waits,
 ) -> Result[(), String] waits {
     let mut matcher = compile(c)?
-    let mut seen: std.set.Set[u64] = std.set.new()
-    let mut pins = 128u64
+    let mut seen: std.set.Set[(u64, u64)] = std.set.new()
     for label in paths {
         if label == "" {
             return Error("empty path")
         }
         let path = resolve(root, label)?
-        let mut total = usage(Directory, 0)
+        let mut total = usage(Directory, 0, 0)
         if path != "" {
-            let meta = std.dir.stat(root, path) ?=> |_| "cannot access \(label)"
-            total = usage(convert(meta.kind), meta.size)
+            let meta = std.dir.stat_meta(root, path) ?=> |_| "cannot access \(label)"
+            total = usage(convert(meta.kind), meta.size, meta.blocks)
             if convert(meta.kind) != Directory {
-                if !measure || first_link(mut seen, meta.inode) {
+                if !measure || first_link(mut seen, meta.dev, meta.inode) {
                     emit(
                         Entry(
                             path: take path,
@@ -241,7 +235,7 @@ fn traverse(
             grant,
             c.jobs,
             if measure {
-                Measure(pins)
+                Measure
             } else {
                 Names
             },
@@ -275,8 +269,8 @@ fn traverse(
                     at = e.end
                     let directory = e.kind == Directory
                     if measure && !directory {
-                        if first_link(mut seen, e.inode) {
-                            add(mut queue[i].total, usage(e.kind, e.size))
+                        if first_link(mut seen, e.dev, e.inode) {
+                            add(mut queue[i].total, usage(e.kind, e.size, e.blocks))
                         }
                         continue
                     }
@@ -295,7 +289,7 @@ fn traverse(
                     string.push(mut entry.label, name)
                     entry.kind = e.kind
                     if selected {
-                        emit(entry, usage(e.kind, e.size))?
+                        emit(entry, usage(e.kind, e.size, e.blocks))?
                     }
                     if descend {
                         list.push(
@@ -306,7 +300,7 @@ fn traverse(
                                 parent: i,
                                 depth,
                                 layer,
-                                total: usage(e.kind, e.size),
+                                total: usage(e.kind, e.size, e.blocks),
                             ),
                         )
                     }
@@ -325,7 +319,6 @@ fn traverse(
                 Ok(())
             },
         )?
-        pins = int.saturating_sub(pins, list.len(dirs))
         if measure {
             while let Some(take d) = list.pop(mut dirs) {
                 if d.depth > 0 {
