@@ -232,3 +232,169 @@ fn field_sort_preserves_ties_empty_keys_and_open_ranges() {
     o.last = 2
     expect_batches(b"y z\na x\nx z\ne", o, b"y z\na x\ne\n")
 }
+
+fn ref_sort_fields(data: Bytes, o: Options) -> Bytes {
+    let n = list.len(data)
+    if n == 0 {
+        return []
+    }
+    let mut lines: List[Bytes] = []
+    let mut lo = 0u64
+    while lo < n {
+        let hi = match list.find_byte(data, lo, n, 10) {
+            Some(pos) => pos,
+            None => n
+        }
+        list.push(mut lines, clone(list.slice(data, lo, hi)))
+        lo = hi + 1
+    }
+    let m = list.len(lines)
+    let mut idx: List[u64] = []
+    for i in 0u64 .. m {
+        list.push(mut idx, i)
+    }
+    // Reference O(n^2) insertion sort using key_part directly.
+    for i in 1u64 .. m {
+        let cur = idx[i]
+        let mut j = i
+        while j > 0 {
+            let prev = idx[j - 1]
+            let ka = key_part(lines[cur], o)
+            let kb = key_part(lines[prev], o)
+            let mut cmp = list.compare_bytes(ka, kb)
+            let before = if cmp == Equal {
+                if o.unique {
+                    cur < prev
+                } else {
+                    cmp = list.compare_bytes(lines[cur], lines[prev])
+                    if o.reverse {
+                        cmp == Greater
+                    } else {
+                        cmp == Less
+                    }
+                }
+            } else if o.reverse {
+                cmp == Greater
+            } else {
+                cmp == Less
+            }
+            if !before {
+                break
+            }
+            idx[j] = prev
+            j -= 1
+        }
+        idx[j] = cur
+    }
+    let mut out: Bytes = []
+    for i in 0u64 .. m {
+        if o.unique && i > 0 {
+            let ka = key_part(lines[idx[i - 1]], o)
+            let kb = key_part(lines[idx[i]], o)
+            if list.compare_bytes(ka, kb) == Equal {
+                continue
+            }
+        }
+        list.append(mut out, lines[idx[i]])
+        list.push(mut out, 10)
+    }
+    take out
+}
+
+@test
+fn small_field_fast_path_handles_nuls_shared_prefixes_and_tail_boundaries() {
+    let mut data: Bytes = []
+    let lines: List[
+        Bytes,
+    ] = [
+        b"row00000_01\t\tval",
+        b"row00000_02\t\x00\tval",
+        b"row00000_03\t\x00\x00\tval",
+        b"row00000_04\t\x00\x00\x00\x00\x00\x00\x00\x00\tval",
+        b"row00000_05\t\x00\x00\x00\x00\x00\x00\x00\x00\x00\tval",
+        b"row00000_06\t\x00\x00\x00\x00\x00\x00\x00\x00a\tval",
+        b"row00000_07\tshared_prefix_16_b\tval",
+        b"row00000_08\tshared_prefix_16_a\tval",
+        b"row00000_09\tshared_prefix_16_\tval",
+        b"row00000_10\tshared_prefix_16_a\tval",
+        b"row00000_08\tshared_prefix_16_a\tval",
+        b"row00000_11\t",
+        b"row00000_12",
+        b"a\t\x00\x00",
+        b"a\t\x00\x00\x00",
+        b"row00000_13\tab",
+    ]
+    for i in 0u64 .. list.len(lines) {
+        if i > 0 {
+            list.push(mut data, 10)
+        }
+        list.append(mut data, lines[i])
+    }
+    // Deliberately omit trailing LF so the last short key exercises k_lo + 8 > n.
+    for rev in [false, true] {
+        for uniq in [false, true] {
+            let mut o = defaults()
+            o.first = 2
+            o.last = 2
+            o.separator = Some(9)
+            o.reverse = rev
+            o.unique = uniq
+            expect_batches(data, o, ref_sort_fields(data, o))
+        }
+    }
+    // Also exercise len == 2 recursive tie-break with short NUL-padded full lines
+    // and with short NUL-padded keys of different lengths (same 0 prefix).
+    let short_nuls = b"\x00\x00\x00\tkey\n\x00\x00\tkey\n"
+    let two_nul_keys = b"a\t\x00\x00\x00\nz\t\x00\x00\n"
+    for rev in [false, true] {
+        let mut o = defaults()
+        o.first = 2
+        o.last = 2
+        o.separator = Some(9)
+        o.reverse = rev
+        expect_batches(short_nuls, o, ref_sort_fields(short_nuls, o))
+        expect_batches(two_nul_keys, o, ref_sort_fields(two_nul_keys, o))
+    }
+}
+
+@test
+fn small_field_fast_path_matches_reference_across_row_count_and_field_options() {
+    for rows in [1u64, 2u64, 16u64, 17u64, 64u64, 127u64, 128u64, 129u64] {
+        let mut data: Bytes = []
+        for i in 0u64 .. rows {
+            let k = (i * 37) % 11
+            let pfx = if k < 4 {
+                "same_prefix_20_bytes_"
+            } else if k < 7 {
+                "short"
+            } else {
+                ""
+            }
+            list.append(
+                mut data,
+                string.as_bytes("tag\(rows - i:03d)\t\(pfx)\(k)\tcol3_\(i % 5)\n"),
+            )
+        }
+        let specs: List[
+            (u64, u64, Option[u8]),
+        ] = [
+            (2u64, 2u64, Some(9u8)),
+            (1u64, 1u64, Some(9u8)),
+            (2u64, 3u64, Some(9u8)),
+            (2u64, 0u64, Some(9u8)),
+            (3u64, 2u64, Some(9u8)),
+            (2u64, 2u64, Some(10u8)),
+            (2u64, 2u64, None),
+        ]
+        for spec in specs {
+            for rev in [false, true] {
+                let mut o = defaults()
+                o.first = spec.0
+                o.last = spec.1
+                o.separator = spec.2
+                o.reverse = rev
+                assert(sorted(data, o) == ref_sort_fields(data, o))
+            }
+        }
+    }
+}
