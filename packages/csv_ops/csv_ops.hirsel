@@ -36,11 +36,22 @@ type State {
 
 pub opaque type Stream {
     state: State,
+    flat: Flat,
     buf: Bytes,
     fields: List[csv.Field],
     offset: u64,
     retry: u64,
+    opened: bool,
     closed: bool
+}
+
+// The columns of the rows read so far and not yet written, for the operation that takes
+// every value of every row.
+type Flat {
+    reader: csv.FlatReader,
+    text: Bytes,
+    ends: List[u64],
+    rows: List[u64]
 }
 
 fn valid(d: u8) -> bool {
@@ -93,7 +104,17 @@ pub fn stream(take opts: Options) -> Result[Stream, String] {
         needle,
         scratch: "",
     )
-    Ok(Stream(state: take state, buf: [], fields: [], offset: 0, retry: 0, closed: false))
+    let flat = Flat(reader: csv.flat_reader(state.opts.delimiter), text: [], ends: [], rows: [])
+    Ok(Stream(
+        state: take state,
+        flat: take flat,
+        buf: [],
+        fields: [],
+        offset: 0,
+        retry: 0,
+        opened: false,
+        closed: false,
+    ))
 }
 
 fn column(names: List[String], key: String) -> Result[u64, String] {
@@ -167,12 +188,7 @@ fn prepare(
         Index => return Ok(()),
         Slice(_, _) => return Ok(()),
         Format(_) => return Ok(()),
-        Json => {
-            if !s.opts.headers {
-                return Ok(())
-            }
-            s.names = list.with_capacity(list.len(fields))
-        },
+        Json => return Ok(()),
         Headers | Select(_) | Filter(_, _, _) | Stats(_) => {},
     }
     for i in 0u64 .. list.len(fields) {
@@ -216,8 +232,7 @@ fn prepare(
                 list.push(mut s.stats, Summary(count: 0, min: 0.0, max: 0.0, sum: 0.0))
             }
         },
-        Json => prepare_json_keys(mut s.names)?,
-        Count | Index | Slice(_, _) | Format(_) => {},
+        Count | Index | Slice(_, _) | Format(_) | Json => {},
     }
     Ok(())
 }
@@ -354,48 +369,7 @@ fn write_row(
         Format(d) => {
             delimiter = d
         },
-        Json => {
-            if header {
-                return Ok(())
-            }
-            if s.opts.headers && size != list.len(s.names) {
-                return Error("inconsistent row width")
-            }
-            if s.rows > 0 {
-                string.push(mut out, ",")
-            }
-            string.push(
-                mut out,
-                if s.opts.headers {
-                    "{"
-                } else {
-                    "["
-                },
-            )
-            for i in 0u64 .. size {
-                if s.opts.headers {
-                    string.push(mut out, s.names[i])
-                } else if i > 0 {
-                    string.push(mut out, ",")
-                }
-                let f = fields[i]
-                if f.quoted {
-                    decode(data, f, mut s.scratch)?
-                    std.json.push_quoted(mut out, s.scratch)
-                } else {
-                    std.json.push_quoted(mut out, plain(data, f)?)
-                }
-            }
-            string.push(
-                mut out,
-                if s.opts.headers {
-                    "}"
-                } else {
-                    "]"
-                },
-            )
-            return Ok(())
-        },
+        Json => return Ok(()),
     }
     let whole = if let Select(_) = s.opts.operation {
         false
@@ -488,15 +462,137 @@ fn finish(s: State, mut out: String) {
     }
 }
 
+// `text` stops at the first byte of the columns that is not UTF-8.
+fn json_row(
+    mut s: State,
+    text: String,
+    ends: List[u64],
+    first: u64,
+    end: u64,
+    mut out: String,
+) -> Result[(), String] {
+    let header = !s.ready && s.opts.headers
+    s.ready = true
+    if !header && s.opts.headers && end - first != list.len(s.names) {
+        return Error("inconsistent row width")
+    }
+    let mut at = if first == 0 {
+        0
+    } else {
+        ends[first - 1]
+    }
+    if header {
+        s.names = list.with_capacity(end - first)
+    } else {
+        string.push(
+            mut out,
+            match (s.rows > 0, s.opts.headers) {
+                (false, false) => "[",
+                (false, true) => "{",
+                (true, false) => ",[",
+                (true, true) => ",{",
+            },
+        )
+    }
+    for i in first .. end {
+        let to = ends[i]
+        if to > string.byte_len(text) || !std.string.is_boundary(text, to) {
+            return Error("invalid UTF-8 field")
+        }
+        let value = string.slice(text, at, to)
+        at = to
+        if header {
+            list.push(mut s.names, clone(value))
+            continue
+        }
+        if s.opts.headers {
+            string.push(mut out, s.names[i - first])
+        } else if i > first {
+            string.push(mut out, ",")
+        }
+        std.json.push_quoted(mut out, value)
+    }
+    if header {
+        return prepare_json_keys(mut s.names)
+    }
+    string.push(
+        mut out,
+        if s.opts.headers {
+            "}"
+        } else {
+            "]"
+        },
+    )
+    s.rows += 1
+    Ok(())
+}
+
+fn feed_json(
+    mut s: State,
+    mut f: Flat,
+    chunk: Bytes,
+    eof: bool,
+    mut out: String,
+) -> Result[(), String] {
+    let mut read = csv.flat_feed(mut f.reader, chunk, mut f.text, mut f.ends, mut f.rows)
+    if eof && result.is_ok(read) {
+        read = csv.flat_finish(mut f.reader, f.text, mut f.ends, mut f.rows)
+    }
+    let fields = match std.list.last(f.rows) {
+        Some(n) => n,
+        None => 0,
+    }
+    let done = if fields == 0 {
+        0
+    } else {
+        f.ends[fields - 1]
+    }
+    let whole = list.slice(f.text, 0, done)
+    let good = match std.utf8.validate(whole) {
+        Ok(()) => done,
+        Error(e) => e.valid_up_to,
+    }
+    let text = option.unwrap(string.view_utf8(list.slice(whole, 0, good)))
+    let mut first = 0u64
+    for end in f.rows {
+        json_row(mut s, text, f.ends, first, end, mut out)?
+        first = end
+    }
+    read
+        ?=> |e| match e {
+            Invalid(pos) => "invalid CSV at byte \(pos)",
+            NotUtf8(pos) => "invalid UTF-8 at byte \(pos)",
+        }
+    // The row still open moves to the front.
+    let rest = list.len(f.text) - done
+    list.copy_within(mut f.text, done, 0, rest)
+    list.truncate(mut f.text, rest)
+    let open = list.len(f.ends) - fields
+    for i in 0u64 .. open {
+        f.ends[i] = f.ends[fields + i] - done
+    }
+    list.truncate(mut f.ends, open)
+    list.clear(mut f.rows)
+    Ok(())
+}
+
 pub fn feed(mut r: Stream, chunk: Bytes, eof: bool, mut out: String) -> Result[(), String] {
     if r.closed {
         return Error("stream closed")
     }
     r.closed = true
-    if r.offset == 0 && list.len(r.buf) == 0 && (eof || list.len(chunk) > 0) {
-        if let Json = r.state.opts.operation {
+    if let Json = r.state.opts.operation {
+        if !r.opened {
             string.push(mut out, "[")
+            r.opened = true
         }
+        feed_json(mut r.state, mut r.flat, chunk, eof, mut out)?
+        if eof {
+            finish(r.state, mut out)
+        } else {
+            r.closed = false
+        }
+        return Ok(())
     }
     list.append(mut r.buf, chunk)
     let d = csv.Dialect(delimiter: r.state.opts.delimiter, crlf: false)

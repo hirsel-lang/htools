@@ -85,6 +85,7 @@ fn malformed_inputs_are_refused() {
     assert(result.is_err(run(opts(Select("bad")), b"a,b\n1,2")))
     assert(result.is_err(run(opts(Json), b"a,b\n1")))
     assert(result.is_err(run(opts(Json), b"a,a\n1,2")))
+    assert(result.is_err(run(opts(Json), b"a,b\n\xc3,\xa9")))
 }
 
 @test
