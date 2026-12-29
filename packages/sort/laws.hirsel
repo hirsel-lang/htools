@@ -206,3 +206,29 @@ fn radix_orders_decimals_beyond_the_sampled_places() {
     o.reverse = true
     assert(sorted(string.as_bytes(data), o) == string.as_bytes(down))
 }
+
+@test
+fn field_sort_preserves_ties_empty_keys_and_open_ranges() {
+    let mut o = defaults()
+    o.first = 2
+    o.last = 2
+    o.separator = Some(b'|')
+    let input = b"z|abcdefghB|1\ny|abcdefghA|5\nw|abcdefghA|8\nb\na||4\nx|abcdefghA|9"
+    expect_batches(
+        input,
+        o,
+        b"a||4\nb\nw|abcdefghA|8\nx|abcdefghA|9\ny|abcdefghA|5\nz|abcdefghB|1\n",
+    )
+    o.reverse = true
+    o.unique = true
+    expect_batches(input, o, b"z|abcdefghB|1\ny|abcdefghA|5\nb\n")
+    o.last = 0
+    expect_batches(
+        input,
+        o,
+        b"a||4\nz|abcdefghB|1\nx|abcdefghA|9\nw|abcdefghA|8\ny|abcdefghA|5\nb\n",
+    )
+    o.separator = None
+    o.last = 2
+    expect_batches(b"y z\na x\nx z\ne", o, b"y z\na x\ne\n")
+}
