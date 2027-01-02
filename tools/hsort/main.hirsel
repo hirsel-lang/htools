@@ -9,24 +9,68 @@ type Command {
     parallel: u64,
     output: Option[String],
     paths: List[String],
-    help: bool,
 }
 
-fn parse_key(mut o: sort.Options, key: String) -> Result[(), ()] {
+type ParseResult = Help(String) | Ready(Command) | Usage(String)
+
+fn build_spec() -> (
+    cli.Spec,
+    cli.Switch,
+    cli.Switch,
+    cli.Switch,
+    cli.Value,
+    cli.Value,
+    cli.Value,
+    cli.Int,
+    cli.Rest,
+) {
+    let mut s = cli.spec("hsort", "Sort lines of text files with key, numeric, and parallel modes.")
+    let top = cli.root(s)
+    let numeric = cli.switch(
+        mut s,
+        top,
+        "numeric-sort",
+        Some('n'),
+        "Compare according to numeric value",
+    )
+    let reverse = cli.switch(mut s, top, "reverse", Some('r'), "Reverse the comparison order")
+    let unique = cli.switch(
+        mut s,
+        top,
+        "unique",
+        Some('u'),
+        "Output only the first of an equal run",
+    )
+    let output = cli.value(mut s, top, "output", Some('o'), "FILE", "Write result to FILE")
+    let key = cli.value(mut s, top, "key", Some('k'), "KEYDEF", "Sort via a key field range")
+    let sep = cli.value(
+        mut s,
+        top,
+        "field-separator",
+        Some('t'),
+        "SEP",
+        "Use SEP as field separator",
+    )
+    let parallel = cli.integer(mut s, top, "parallel", None, "N", "Number of parallel worker tasks")
+    let paths = cli.rest(mut s, top, "FILE", "Input files (default stdin)", false)
+    (take s, numeric, reverse, unique, output, key, sep, parallel, paths)
+}
+
+fn parse_key(mut o: sort.Options, key: String) -> Result[(), String] {
     let b = string.as_bytes(key)
     let n = list.len(b)
-    let (first, at) = int.scan_decimal_u64(b, 0, n) ?=> |_| ()
+    let (first, at) = int.scan_decimal_u64(b, 0, n) ?=> |_| "invalid key specification"
     if first == 0 {
-        return Error(())
+        return Error("key field index must be >= 1")
     }
     o.first = first
     o.last = 0
     let mut i = at
     while i < n {
         if b[i] == 44 && o.last == 0 {
-            let (last, end) = int.scan_decimal_u64(b, i + 1, n) ?=> |_| ()
+            let (last, end) = int.scan_decimal_u64(b, i + 1, n) ?=> |_| "invalid key end field"
             if last == 0 {
-                return Error(())
+                return Error("key end field must be >= 1")
             }
             o.last = last
             i = end
@@ -36,7 +80,7 @@ fn parse_key(mut o: sort.Options, key: String) -> Result[(), ()] {
             } else if b[i] == b'r' {
                 o.reverse = true
             } else {
-                return Error(())
+                return Error("invalid key modifier")
             }
             i += 1
         }
@@ -44,73 +88,72 @@ fn parse_key(mut o: sort.Options, key: String) -> Result[(), ()] {
     Ok(())
 }
 
-fn parse(argv: Args) -> Result[Command, ()] {
-    let mut command = Command(
-        options: sort.defaults(),
-        parallel: 1,
-        paths: [],
-        output: None,
-        help: false,
-    )
-    let mut i = 0u64
-    let mut literal = false
-    while i < args.len(argv) {
-        let arg = args.get(argv, i) ?=> |_| ()
-        i += 1
-        if literal || arg == "-" || !string.starts_with(arg, "-") {
-            list.push(mut command.paths, clone(arg))
-        } else if arg == "--" {
-            literal = true
-        } else if arg == "--help" {
-            command.help = true
-        } else if let Some(raw) = string.strip_prefix(arg, "--parallel=") {
-            command.parallel = int.parse_uint(raw, 10) ?=> |_| ()
-            if command.parallel == 0 {
-                return Error(())
-            }
-        } else {
-            let b = string.as_bytes(arg)
-            for j in 1u64 .. list.len(b) {
-                let flag = b[j]
-                match flag {
-                    b'n' => {
-                        command.options.numeric = true
-                    },
-                    b'r' => {
-                        command.options.reverse = true
-                    },
-                    b'u' => {
-                        command.options.unique = true
-                    },
-                    b'o' | b'k' | b't' => {
-                        let value = if j + 1 < list.len(b) {
-                            clone(string.slice(arg, j + 1, list.len(b)))
-                        } else {
-                            let next = args.get(argv, i) ?=> |_| ()
-                            i += 1
-                            clone(next)
-                        }
-                        if flag == b'o' {
-                            command.output = Some(take value)
-                        } else if flag == b'k' {
-                            parse_key(mut command.options, value)?
-                        } else {
-                            if string.byte_len(value) != 1 {
-                                return Error(())
-                            }
-                            command.options.separator = Some(string.as_bytes(value)[0])
-                        }
-                        break
-                    },
-                    _ => return Error(()),
+fn parse_words(words: List[String]) -> ParseResult {
+    let (
+        s,
+        numeric_f,
+        reverse_f,
+        unique_f,
+        output_f,
+        key_f,
+        sep_f,
+        parallel_f,
+        paths_f,
+    ) = build_spec()
+    let top = cli.root(s)
+    match cli.parse_words(s, words, None, 8) {
+        Help(at) => Help(cli.help(s, at, 80)),
+        Version => Help(cli.help(s, top, 80)),
+        Failed(f) => Usage(cli.report(s, f)),
+        Run(m) => {
+            let mut options = sort.defaults()
+            options.numeric = cli.is_on(m, numeric_f)
+            options.reverse = cli.is_on(m, reverse_f)
+            options.unique = cli.is_on(m, unique_f)
+            if let Some(k) = cli.value_of(m, key_f) {
+                if let Error(msg) = parse_key(mut options, string.from(k)) {
+                    return Usage(msg)
                 }
             }
+            if let Some(sep) = cli.value_of(m, sep_f) {
+                if string.byte_len(sep) != 1 {
+                    return Usage("field separator must be a single byte")
+                }
+                options.separator = Some(string.as_bytes(sep)[0])
+            }
+            let parallel = match cli.int_of(m, parallel_f) {
+                Some(n) => {
+                    if n <= 0 {
+                        return Usage("--parallel requires a positive integer")
+                    }
+                    int.narrow(n)
+                },
+                None => 1u64,
+            }
+            let output = match cli.value_of(m, output_f) {
+                Some(p) => Some(string.from(p)),
+                None => None,
+            }
+            let mut paths: List[String] = []
+            for p in cli.rest_of(m, paths_f) {
+                list.push(mut paths, string.from(p))
+            }
+            if list.is_empty(paths) {
+                list.push(mut paths, "-")
+            }
+            Ready(Command(options, parallel, output: take output, paths: take paths))
+        },
+    }
+}
+
+fn collect_argv(argv: Args) -> List[String] {
+    let mut words: List[String] = list.with_capacity(args.len(argv))
+    for i in 0u64 .. args.len(argv) {
+        if let Some(w) = args.get(argv, i) {
+            list.push(mut words, string.from(w))
         }
     }
-    if list.len(command.paths) == 0 {
-        list.push(mut command.paths, "-")
-    }
-    Ok(take command)
+    words
 }
 
 pub fn main(
@@ -121,15 +164,17 @@ pub fn main(
     d: Dir,
     tasks: Tasks,
     pool: Cores,
-) -> Result[(), Exit] waits {
-    let usage = "usage: hsort [-nru] [-k F[,G]] [-t SEP] [--parallel=N] [-o FILE] [FILE...]\n"
-    let Ok(take cmd) = parse(argv) else {
-        let _ = stderr.write(err, usage)
-        return Error(Exit(status: 2))
-    }
-    if cmd.help {
-        stdout.write(out, usage) ?=> |_| Exit(status: 2);
-        return Ok(())
+) -> Result[(), Exit] {
+    let cmd = match parse_words(collect_argv(argv)) {
+        Help(text) => {
+            stdout.write(out, text) ?=> |_| Exit(status: 2)
+            return Ok(())
+        },
+        Usage(msg) => {
+            let _ = stderr.write_line(err, "hsort: \(msg)")
+            return Error(Exit(status: 2))
+        },
+        Ready(take cmd) => take cmd,
     }
     let mut data: Bytes = []
     for path in cmd.paths {

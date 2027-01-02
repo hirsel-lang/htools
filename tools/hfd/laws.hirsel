@@ -1,0 +1,35 @@
+@test
+fn cli_parses_filters_pattern_and_paths() {
+    let Help(h) = parse_words(["--help"]) else {
+        fail("expected help")
+    }
+    assert(string.contains(h, "hfd"))
+    let Ready(
+        cfg,
+    ) = parse_words([
+        "-H",
+        "-I",
+        "-g",
+        "-t",
+        "f",
+        "-e",
+        "hirsel",
+        "-d",
+        "3",
+        "-j",
+        "2",
+        "*.hirsel",
+        "packages",
+    ]) else {
+        fail("expected valid config")
+    }
+    assert(cfg.walk.hidden && !cfg.walk.ignore && cfg.walk.wildcard)
+    assert(cfg.walk.max_depth == 3 && cfg.walk.jobs == 2)
+    assert(cfg.walk.pattern == "*.hirsel" && cfg.paths == ["packages"] && !cfg.implicit)
+    let Usage(_) = parse_words(["-t", "bogus"]) else {
+        fail("expected unsupported type rejection")
+    }
+    let Usage(_) = parse_words(["-j", "0"]) else {
+        fail("expected zero threads rejection")
+    }
+}

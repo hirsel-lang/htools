@@ -90,42 +90,182 @@ pub fn diff(old: String, new: String) -> String {
     unified(old, new, "a", "b", 3)
 }
 
+fn normal_range(lo: u64, hi: u64) -> String {
+    if hi <= lo + 1 {
+        "\(lo + 1)"
+    } else {
+        "\(lo + 1),\(hi)"
+    }
+}
+
 pub fn normal(old: String, new: String) -> String {
+    let a = lines(old)
+    let b = lines(new)
     let mut out = string.new()
-    for change in changes(old, new) {
-        match change {
-            Keep(_) => {},
-            Delete(s) => string.push(mut out, "< \(s)\n"),
-            Insert(s) => string.push(mut out, "> \(s)\n"),
+    for r in snapshot.diff.edits(string.as_bytes(old), string.as_bytes(new)) {
+        let del = r.lo < r.hi
+        let ins = r.begin < r.end
+        if del && ins {
+            string.push(mut out, "\(normal_range(r.lo, r.hi))c\(normal_range(r.begin, r.end))\n")
+            for i in r.lo .. r.hi {
+                string.push(mut out, "< \(line_at(a, i))\n")
+            }
+            string.push(mut out, "---\n")
+            for i in r.begin .. r.end {
+                string.push(mut out, "> \(line_at(b, i))\n")
+            }
+        } else if del {
+            string.push(mut out, "\(normal_range(r.lo, r.hi))d\(r.begin)\n")
+            for i in r.lo .. r.hi {
+                string.push(mut out, "< \(line_at(a, i))\n")
+            }
+        } else if ins {
+            string.push(mut out, "\(r.lo)a\(normal_range(r.begin, r.end))\n")
+            for i in r.begin .. r.end {
+                string.push(mut out, "> \(line_at(b, i))\n")
+            }
         }
     }
     out
 }
 
+fn context_range(lo: u64, hi: u64) -> String {
+    if lo == hi {
+        "\(lo)"
+    } else if hi == lo + 1 {
+        "\(lo + 1)"
+    } else {
+        "\(lo + 1),\(hi)"
+    }
+}
+
 pub fn context(old: String, new: String, old_label: String, new_label: String, n: u64) -> String {
-    unified(old, new, old_label, new_label, n)
+    let edits = snapshot.diff.edits(string.as_bytes(old), string.as_bytes(new))
+    if list.is_empty(edits) {
+        return ""
+    }
+    let a = lines(old)
+    let b = lines(new)
+    let mut out = "*** \(old_label)\n--- \(new_label)\n"
+    let gap = int.saturating_add(n, n)
+    let mut idx = 0u64
+    let count = list.len(edits)
+    while idx < count {
+        let mut last = idx
+        while last + 1 < count {
+            let prev = edits[last]
+            let next = edits[last + 1]
+            if next.lo <= int.saturating_add(prev.hi, gap) {
+                last += 1
+            } else {
+                break
+            }
+        }
+        let first_e = edits[idx]
+        let last_e = edits[last]
+        let old_start = int.saturating_sub(first_e.lo, n)
+        let old_end = order.min(list.len(a), int.saturating_add(last_e.hi, n))
+        let new_start = int.saturating_sub(first_e.begin, n)
+        let new_end = order.min(list.len(b), int.saturating_add(last_e.end, n))
+        let mut has_old = false
+        let mut has_new = false
+        for k in idx .. last + 1 {
+            let e = edits[k]
+            if e.lo < e.hi {
+                has_old = true
+            }
+            if e.begin < e.end {
+                has_new = true
+            }
+        }
+        string.push(mut out, "***************\n")
+        string.push(mut out, "*** \(context_range(old_start, old_end)) ****\n")
+        if has_old {
+            let mut at = old_start
+            for k in idx .. last + 1 {
+                let e = edits[k]
+                for i in at .. e.lo {
+                    string.push(mut out, "  \(line_at(a, i))\n")
+                }
+                let mark = if e.begin < e.end {
+                    "! "
+                } else {
+                    "- "
+                }
+                for i in e.lo .. e.hi {
+                    string.push(mut out, "\(mark)\(line_at(a, i))\n")
+                }
+                at = e.hi
+            }
+            for i in at .. old_end {
+                string.push(mut out, "  \(line_at(a, i))\n")
+            }
+        }
+        string.push(mut out, "--- \(context_range(new_start, new_end)) ----\n")
+        if has_new {
+            let mut at = new_start
+            for k in idx .. last + 1 {
+                let e = edits[k]
+                for i in at .. e.begin {
+                    string.push(mut out, "  \(line_at(b, i))\n")
+                }
+                let mark = if e.lo < e.hi {
+                    "! "
+                } else {
+                    "+ "
+                }
+                for i in e.begin .. e.end {
+                    string.push(mut out, "\(mark)\(line_at(b, i))\n")
+                }
+                at = e.end
+            }
+            for i in at .. new_end {
+                string.push(mut out, "  \(line_at(b, i))\n")
+            }
+        }
+        idx = last + 1
+    }
+    out
+}
+
+fn pad_column(text: String, width: u64) -> String {
+    let mut row = string.from(text)
+    let len = string.byte_len(row)
+    if len < width {
+        string.push_fill(mut row, ' ', width - len)
+    }
+    row
 }
 
 pub fn side_by_side(old: String, new: String, width: u64) -> String {
     let a = lines(old)
     let b = lines(new)
-    let n = if list.len(a) > list.len(b) {
-        list.len(a)
-    } else {
-        list.len(b)
-    }
     let mut out = string.new()
-    let mut i = 0u64
-    while i < n {
-        let left = line_at(a, i)
-        let right = line_at(b, i)
-        let mut row = string.from(left)
-        let len = string.byte_len(row)
-        if len < width {
-            string.push_fill(mut row, ' ', width - len)
+    let mut at = 0u64
+    for r in snapshot.diff.edits(string.as_bytes(old), string.as_bytes(new)) {
+        for i in at .. r.lo {
+            let s = line_at(a, i)
+            string.push(mut out, "\(pad_column(s, width))   \(s)\n")
         }
-        string.push(mut out, "\(row) | \(right)\n")
-        i += 1
+        let del_n = r.hi - r.lo
+        let ins_n = r.end - r.begin
+        let both = order.min(del_n, ins_n)
+        for k in 0u64 .. both {
+            string.push(
+                mut out, "\(pad_column(line_at(a, r.lo + k), width)) | \(line_at(b, r.begin + k))\n",
+            )
+        }
+        for k in both .. del_n {
+            string.push(mut out, "\(pad_column(line_at(a, r.lo + k), width)) <\n")
+        }
+        for k in both .. ins_n {
+            string.push(mut out, "\(pad_column("", width)) > \(line_at(b, r.begin + k))\n")
+        }
+        at = r.hi
+    }
+    for i in at .. list.len(a) {
+        let s = line_at(a, i)
+        string.push(mut out, "\(pad_column(s, width))   \(s)\n")
     }
     out
 }
@@ -180,12 +320,12 @@ pub fn apply(base: String, patch: String) -> Result[String, String] {
             started = true
             continue
         }
-        if !started
-            && (
-                list.starts_with_at(data, start, b"--- ")
-                    || list.starts_with_at(data, start, b"+++ ")
-            ) {
-            continue
+        if !started {
+            if list.starts_with_at(data, start, b"--- ")
+                || list.starts_with_at(data, start, b"+++ ") {
+                continue
+            }
+            return Error("missing hunk header")
         }
         let prefix = data[start]
         if prefix != b' ' && prefix != b'+' && prefix != b'-' {

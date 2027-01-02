@@ -1,0 +1,45 @@
+@test
+fn cli_json_and_term_rendering_work_cleanly() {
+    let Help(h) = parse_words(["--help"]) else {
+        fail("expected help")
+    }
+    assert(string.contains(h, "hps"))
+    let Ready(
+        cfg,
+    ) = parse_words(["--once", "--json", "--tree", "--sort", "cpu", "--filter", "hirsel"]) else {
+        fail("expected valid config")
+    }
+    assert(cfg.json && cfg.tree && !cfg.pairs && cfg.needle == "hirsel")
+    let Usage(_) = parse_words(["-o", "pid=,ppid=", "--json"]) else {
+        fail("expected -o and --json conflict rejection")
+    }
+    let sample = procfs.Process(
+        pid: 42,
+        ppid: 1,
+        name: "bad\u{1b}[31mname",
+        state: "S",
+        ticks: 10,
+        start: 0,
+        cpu_tenths: 125,
+        rss_kib: 1024,
+        virtual_kib: 2048,
+        threads: 4,
+        uid: Some(1000),
+        command: "cmd \"quoted\"",
+    )
+    let json_text = render_rows([clone(sample)], false, true, false)
+    region r {
+        let doc = result.unwrap(std.json.parse(r, json_text))
+        let Some(pid) = std.json.pointer(doc, "/0/pid") else {
+            fail("missing /0/pid")
+        }
+        assert(std.json.as_u64(pid) == Some(42))
+        let Some(uid) = std.json.pointer(doc, "/0/uid") else {
+            fail("missing /0/uid")
+        }
+        assert(std.json.as_u64(uid) == Some(1000))
+    }
+    let table_text = render_rows([sample], false, false, false)
+    assert(!string.contains(table_text, "\u{1b}"))
+    assert(string.contains(table_text, "12.5"))
+}

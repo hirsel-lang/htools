@@ -1,7 +1,7 @@
 pkg_v1.Package(
     name: "hirsel.ai/diff",
     version: "0.1.0",
-    min_hirsel: "0.6.0",
+    min_hirsel: "0.7.0",
     description: Some(
         "Fast line diff (normal, unified, context, side-by-side) and unified patch applier.",
     ),
@@ -13,10 +13,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/snapshot",
                 major: 1,
-                root: "sha256:06285c70da0e7e7d9c38fb0da3fa8bbe662270355a8f9ae3bee4f9ec3c3f2137",
+                root: "sha256:a7d87c69237d74828efce2c17614a3131d001136c826175fb23bb5706d2a17ff",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/snapshot",
-                    rev: "1edc13e95db5758724244f8686d832ddf86d1443",
+                    rev: "95e0da27334f4c60027ea01c7f2c47e6062317ea",
                 ),
                 authority: [Dir],
             ),

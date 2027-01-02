@@ -1,0 +1,18 @@
+@test
+fn cli_parses_scripts_expressions_and_files() {
+    let Help(h) = parse_words(["--help"]) else {
+        fail("expected help")
+    }
+    assert(string.contains(h, "hsed"))
+    let Ready(cfg) = parse_words(["-nE", "-e", "s/a/b/", "-e", "p", "in.txt"]) else {
+        fail("expected valid -e config")
+    }
+    assert(cfg.quiet && cfg.extended && cfg.scripts == ["s/a/b/", "p"] && cfg.files == ["in.txt"])
+    let Ready(pos) = parse_words(["s/x/y/"]) else {
+        fail("expected positional script config")
+    }
+    assert(pos.scripts == ["s/x/y/"] && pos.files == ["-"])
+    let Usage(_) = parse_words(["-n"]) else {
+        fail("expected missing script rejection")
+    }
+}

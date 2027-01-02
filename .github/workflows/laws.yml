@@ -1,0 +1,211 @@
+name: Package laws
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '37 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: laws-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  laws:
+    uses: hirsel-lang/.github/.github/workflows/package-laws.yml@07e61be25204fc951da2026d97851feec3e843e3
+    with:
+      seed: bootstrap-de549aea
+      seed-sha256: f5fd260944fcc4983cb5f7dc2e37b1dd50940adbcf2d210cf785aa9cec512a1c
+      paths: |-
+        packages/awk
+        packages/checksum
+        packages/csv_ops
+        packages/diff
+        packages/fswalk
+        packages/fuzzy
+        packages/highlight
+        packages/loc
+        packages/md_render
+        packages/procfs
+        packages/sd
+        packages/sed
+        packages/sort
+        packages/toml_ops
+        packages/wc
+        tools/hawk
+        tools/hbat
+        tools/hcsv
+        tools/hdiff
+        tools/hdu
+        tools/hfd
+        tools/hfzf
+        tools/hhash
+        tools/hloc
+        tools/hmd
+        tools/hps
+        tools/hsd
+        tools/hsed
+        tools/hsort
+        tools/htoml
+        tools/hwc
+      checks: hirsel fmt --check .
+      tests: |-
+        packages/awk
+        packages/checksum
+        packages/csv_ops
+        packages/diff
+        packages/fswalk
+        packages/fuzzy
+        packages/highlight
+        packages/loc
+        packages/md_render
+        packages/procfs
+        packages/sd
+        packages/sed
+        packages/sort
+        packages/toml_ops
+        packages/wc
+        tools/hawk
+        tools/hbat
+        tools/hcsv
+        tools/hdiff
+        tools/hdu
+        tools/hfd
+        tools/hfzf
+        tools/hhash
+        tools/hloc
+        tools/hmd
+        tools/hps
+        tools/hsd
+        tools/hsed
+        tools/hsort
+        tools/htoml
+        tools/hwc
+      floors: '{"packages/awk": 16, "packages/checksum": 4, "packages/csv_ops": 9, "packages/diff": 9, "packages/fswalk": 5, "packages/fuzzy": 6, "packages/highlight": 5, "packages/loc": 9, "packages/md_render": 4, "packages/procfs": 4, "packages/sd": 4, "packages/sed": 5, "packages/sort": 12, "packages/toml_ops": 5, "packages/wc": 7, "tools/hawk": 1, "tools/hbat": 1, "tools/hcsv": 1, "tools/hdiff": 1, "tools/hdu": 1, "tools/hfd": 1, "tools/hfzf": 1, "tools/hhash": 1, "tools/hloc": 1, "tools/hmd": 1, "tools/hps": 1, "tools/hsd": 1, "tools/hsed": 1, "tools/hsort": 1, "tools/htoml": 1, "tools/hwc": 1}'
+      required: |-
+        hirsel.ai/awk@0/awk/appending_variables_preserves_input_aliases_and_assignment_values
+        hirsel.ai/awk@0/awk/array_accumulation_and_iteration
+        hirsel.ai/awk@0/awk/array_reads_create_missing_keys_and_preserve_copies
+        hirsel.ai/awk@0/awk/branch_comparisons_preserve_awk_ordering
+        hirsel.ai/awk@0/awk/chunked_reductions_match_record_vm
+        hirsel.ai/awk@0/awk/coercion_and_short_circuit
+        hirsel.ai/awk@0/awk/conversions_and_rounding
+        hirsel.ai/awk@0/awk/numeric_fields_and_predicates
+        hirsel.ai/awk@0/awk/operand_evaluation_order
+        hirsel.ai/awk@0/awk/programs_print_what_gawk_prints
+        hirsel.ai/awk@0/awk/recursive_calls_swap_arguments_and_restore_local_arrays
+        hirsel.ai/awk@0/awk/regex_and_string_functions
+        hirsel.ai/awk@0/awk/regex_escapes_name_their_characters
+        hirsel.ai/awk@0/awk/splitting_and_record_state
+        hirsel.ai/awk@0/awk/static_columns_preserve_dynamic_and_edited_records
+        hirsel.ai/awk@0/awk/variable_keys_keep_their_spelling_and_branch_targets
+        hirsel.ai/checksum@0/checksum/incremental_block_and_tree_boundaries
+        hirsel.ai/checksum@0/checksum/known_answers
+        hirsel.ai/checksum@0/checksum/reject_malformed_records
+        hirsel.ai/checksum@0/checksum/verify_manifest_and_detect_tamper
+        hirsel.ai/csv_ops@0/csv_ops/block_boundary_quotes_crlf_and_unnecessary_quotes
+        hirsel.ai/csv_ops@0/csv_ops/conversions
+        hirsel.ai/csv_ops@0/csv_ops/filter_numeric_and_string_edge_cases_over_simd_blocks
+        hirsel.ai/csv_ops@0/csv_ops/malformed_and_short_rows_across_simd_blocks_are_refused
+        hirsel.ai/csv_ops@0/csv_ops/malformed_inputs_are_refused
+        hirsel.ai/csv_ops@0/csv_ops/numeric_and_missing_cells
+        hirsel.ai/csv_ops@0/csv_ops/quoted_records_and_offsets
+        hirsel.ai/csv_ops@0/csv_ops/repeated_feeds_keep_partial_records
+        hirsel.ai/csv_ops@0/csv_ops/selection_crosses_plain_quoted_and_partial_records
+        hirsel.ai/diff@0/diff/apply_rejects_malformed_and_mismatched_patches
+        hirsel.ai/diff@0/diff/context_diff_emits_starred_hunks_and_markers
+        hirsel.ai/diff@0/diff/labeled_hunks_keep_independent_line_numbers
+        hirsel.ai/diff@0/diff/normal_diff_emits_posix_hunk_headers
+        hirsel.ai/diff@0/diff/side_by_side_aligns_keeps_changes_deletes_and_inserts
+        hirsel.ai/diff@0/diff/unchanged_is_empty
+        hirsel.ai/diff@0/diff/unified_context_boundaries_and_missing_newlines_roundtrip
+        hirsel.ai/diff@0/diff/unified_roundtrip
+        hirsel.ai/diff@0/diff/version_present
+        hirsel.ai/fswalk@0/fswalk/child_rules_override_parent_relative_to_their_base
+        hirsel.ai/fswalk@0/fswalk/filters_compose_without_pruning_ancestors
+        hirsel.ai/fswalk@0/fswalk/glob_and_regex_have_distinct_anchors
+        hirsel.ai/fswalk@0/fswalk/links_are_known_by_device_and_inode_and_unknown_inodes_always_count
+        hirsel.ai/fswalk@0/fswalk/usage_counts_allocated_blocks_and_human_rounds_up
+        hirsel.ai/fuzzy@0/fuzzy/bounded_rows_are_exact_prefixes_of_the_stable_ranking
+        hirsel.ai/fuzzy@0/fuzzy/insensitive_filter_handles_repeated_letters_and_unicode_lowercase
+        hirsel.ai/fuzzy@0/fuzzy/ranked_filter_keeps_best_alignment_and_breaks_ties_by_input_order
+        hirsel.ai/fuzzy@0/fuzzy/ranking_prefers_boundaries
+        hirsel.ai/fuzzy@0/fuzzy/subsequence_sound
+        hirsel.ai/fuzzy@0/fuzzy/version_present
+        hirsel.ai/highlight@0/highlight/language_detection
+        hirsel.ai/highlight@0/highlight/plain_preserves_line_endings_and_unterminated_text
+        hirsel.ai/highlight@0/highlight/render_plain_is_lossless
+        hirsel.ai/highlight@0/highlight/terminal_policy_and_styles_preserve_source
+        hirsel.ai/highlight@0/highlight/version_present
+        hirsel.ai/loc@0/loc/byte_masks_carry_line_and_delimiter_state_across_every_alignment
+        hirsel.ai/loc@0/loc/extension_overrides_select_a_syntax_without_changing_other_files
+        hirsel.ai/loc@0/loc/language_specific_delimiters_and_line_endings
+        hirsel.ai/loc@0/loc/language_table_matches_every_extension_and_special_filename
+        hirsel.ai/loc@0/loc/marked_scan_counts_as_a_scan_of_every_byte
+        hirsel.ai/loc@0/loc/nested_comments_end_at_the_outer_delimiter
+        hirsel.ai/loc@0/loc/nul_detection_respects_exact_8192_byte_prefix_boundary
+        hirsel.ai/loc@0/loc/quoted_delimiters_and_mixed_lines
+        hirsel.ai/loc@0/loc/streaming_block_scanner_handles_chunk_straddling_tokens_and_edge_cases
+        hirsel.ai/md_render@0/md_render/raw_html_policy_and_links
+        hirsel.ai/md_render@0/md_render/semantic_blocks_and_entities
+        hirsel.ai/md_render@0/md_render/terminal_sanitizes_text_and_destinations
+        hirsel.ai/md_render@0/md_render/terminal_styles_and_columns
+        hirsel.ai/procfs@0/procfs/comm_is_opaque_and_stat_requires_complete_fields
+        hirsel.ai/procfs@0/procfs/every_parent_graph_is_a_finite_forest
+        hirsel.ai/procfs@0/procfs/primary_keys_then_pid_break_ties
+        hirsel.ai/procfs@0/procfs/supplemental_fields_are_independent
+        hirsel.ai/sd@0/sd/every_byte_boundary
+        hirsel.ai/sd@0/sd/groups_limits_and_escapes
+        hirsel.ai/sd@0/sd/literal_regex_equivalence
+        hirsel.ai/sd@0/sd/nonoverlapping_and_empty
+        hirsel.ai/sed@0/sed/blocks_and_addresses
+        hirsel.ai/sed@0/sed/pipeline_and_range
+        hirsel.ai/sed@0/sed/queued_output_and_quit
+        hirsel.ai/sed@0/sed/substitution_dialects
+        hirsel.ai/sed@0/sed/translated_escapes_and_delimiters
+        hirsel.ai/sort@0/sort/exact_signed_decimal_order
+        hirsel.ai/sort@0/sort/field_sort_preserves_ties_empty_keys_and_open_ranges
+        hirsel.ai/sort@0/sort/long_prefix_ties_and_output_boundaries
+        hirsel.ai/sort@0/sort/packed_lines_preserve_binary_prefixes_and_lengths
+        hirsel.ai/sort@0/sort/packed_signed_integers_and_noncanonical_ties
+        hirsel.ai/sort@0/sort/radix_orders_decimals_beyond_the_sampled_places
+        hirsel.ai/sort@0/sort/radix_orders_signed_integers_and_keeps_first_ties
+        hirsel.ai/sort@0/sort/radix_prefix_ties_and_repeated_values
+        hirsel.ai/sort@0/sort/raw_lines_and_missing_lf
+        hirsel.ai/sort@0/sort/small_field_fast_path_handles_nuls_shared_prefixes_and_tail_boundaries
+        hirsel.ai/sort@0/sort/small_field_fast_path_matches_reference_across_row_count_and_field_options
+        hirsel.ai/sort@0/sort/stable_key_unique_reverse
+        hirsel.ai/toml_ops@0/toml_ops/canonical_roundtrip
+        hirsel.ai/toml_ops@0/toml_ops/dotted_and_indexed_paths
+        hirsel.ai/toml_ops@0/toml_ops/edits_keep_comments_and_target_only_one_table
+        hirsel.ai/toml_ops@0/toml_ops/invalid_sources_and_edits
+        hirsel.ai/toml_ops@0/toml_ops/json_types_and_escaping
+        hirsel.ai/wc@0/wc/ascii_and_utf8
+        hirsel.ai/wc@0/wc/display_columns_across_scalar_boundaries
+        hirsel.ai/wc@0/wc/empty_input
+        hirsel.ai/wc@0/wc/every_split_and_simd_tail
+        hirsel.ai/wc@0/wc/no_trailing_newline
+        hirsel.ai/wc@0/wc/rejects_overlong_surrogate_and_out_of_range_utf8
+        hirsel.ai/wc@0/wc/split_words_tabs_and_scalars
+        local/hawk@0/main/cli_parses_fs_assign_script_and_files
+        local/hbat@0/main/cli_parses_color_plain_language_and_defaults
+        local/hcsv@0/main/cli_parses_subcommands_and_global_flags
+        local/hdiff@0/main/cli_parses_unified_labels_and_rejects_excess
+        local/hdu@0/main/cli_parses_clustered_human_and_summary_flags
+        local/hfd@0/main/cli_parses_filters_pattern_and_paths
+        local/hfzf@0/main/cli_parses_query_case_and_limit
+        local/hhash@0/main/cli_parses_algorithms_check_and_paths
+        local/hloc@0/main/cli_and_json_output_escape_and_validate
+        local/hmd@0/main/cli_parses_modes_width_and_defaults
+        local/hps@0/main/cli_json_and_term_rendering_work_cleanly
+        local/hsd@0/main/cli_parses_flags_and_positionals
+        local/hsed@0/main/cli_parses_scripts_expressions_and_files
+        local/hsort@0/main/cli_parses_keys_separator_parallel_and_output
+        local/htoml@0/main/cli_parses_modes_and_rejects_conflicts
+        local/hwc@0/main/cli_parses_clustered_flags_and_formats_report

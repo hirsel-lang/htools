@@ -1,3 +1,118 @@
+type Config {
+    paths: List[String],
+    summary: bool,
+    apparent: bool,
+    unit: u64,
+    jobs: u64,
+}
+
+type ParseResult = Help(String) | Ready(Config) | Usage(String)
+
+fn build_spec() -> (cli.Spec, cli.Switch, cli.Switch, cli.Switch, cli.Switch, cli.Int, cli.Rest) {
+    let mut s = cli.spec("hdu", "Estimate file and directory disk usage.")
+    let top = cli.root(s)
+    let summary = cli.switch(
+        mut s,
+        top,
+        "summarize",
+        Some('s'),
+        "Display only a total for each argument",
+    )
+    let bytes_opt = cli.switch(mut s, top, "bytes", Some('b'), "Print apparent size in bytes")
+    let kib = cli.switch(mut s, top, "kibibytes", Some('k'), "Print 1024-byte blocks (default)")
+    let human = cli.switch(
+        mut s,
+        top,
+        "human-readable",
+        Some('H'),
+        "Print sizes in human-readable format (-h also accepted)",
+    )
+    let jobs = cli.integer(mut s, top, "jobs", Some('j'), "N", "Number of worker tasks")
+    let paths = cli.rest(mut s, top, "PATH", "Files or directories to measure", false)
+    (take s, summary, bytes_opt, kib, human, jobs, paths)
+}
+
+// Map POSIX du's `-h` (including clustered `-sh`) to `-H` while keeping `--help` for help.
+fn normalize_words(words: List[String]) -> List[String] {
+    let mut out: List[String] = list.with_capacity(list.len(words))
+    let mut flags = true
+    for w in words {
+        if !flags {
+            list.push(mut out, clone(w))
+            continue
+        }
+        if w == "--" {
+            flags = false
+            list.push(mut out, "--")
+        } else if string.starts_with(w, "-") && !string.starts_with(w, "--") && w != "-" {
+            let mut rewritten = string.from("-")
+            let mut at = 1u64
+            while let Some((c, next)) = string.next_scalar(w, at) {
+                at = next
+                if c == 'h' {
+                    string.push_char(mut rewritten, 'H')
+                } else {
+                    string.push_char(mut rewritten, c)
+                }
+            }
+            list.push(mut out, take rewritten)
+        } else {
+            list.push(mut out, clone(w))
+        }
+    }
+    out
+}
+
+fn parse_words(words: List[String]) -> ParseResult {
+    let (s, summary_f, bytes_f, kib_f, human_f, jobs_f, paths_f) = build_spec()
+    let top = cli.root(s)
+    match cli.parse_words(s, normalize_words(words), None, 8) {
+        Help(at) => Help(cli.help(s, at, 80)),
+        Version => Help(cli.help(s, top, 80)),
+        Failed(f) => Usage(cli.report(s, f)),
+        Run(m) => {
+            let summary = cli.is_on(m, summary_f)
+            let apparent = cli.is_on(m, bytes_f)
+            let unit = if cli.is_on(m, human_f) {
+                0u64
+            } else if apparent {
+                1u64
+            } else if cli.is_on(m, kib_f) {
+                1024u64
+            } else {
+                1024u64
+            }
+            let jobs = match cli.int_of(m, jobs_f) {
+                Some(n) => {
+                    if n <= 0 {
+                        return Usage("expected positive thread count")
+                    }
+                    int.narrow(n)
+                },
+                None => 1u64,
+            }
+            let mut paths: List[String] = []
+            for p in cli.rest_of(m, paths_f) {
+                list.push(mut paths, string.from(p))
+            }
+            if list.is_empty(paths) {
+                list.push(mut paths, ".")
+            }
+            Ready(Config(paths: take paths, summary, apparent, unit, jobs))
+        },
+    }
+}
+
+fn collect_argv(argv: Args) -> List[String] {
+    let mut words: List[String] = list.with_capacity(args.len(argv))
+    for i in 0u64 .. args.len(argv) {
+        if let Some(w) = args.get(argv, i) {
+            list.push(mut words, string.from(w))
+        }
+    }
+    words
+}
+
 pub fn main(
     argv: Args,
     out: Stdout,
@@ -5,75 +120,33 @@ pub fn main(
     root: Dir,
     tasks: Tasks,
     grant: Cores,
-) -> Result[(), String] waits {
-    let mut paths: List[String] = []
-    let mut summary = false
-    let mut apparent = false
-    let mut unit = 1024u64
-    let mut jobs = 1u64
-    let mut positional = false
-    let mut i = 0u64
-    while let Some(a) = args.get(argv, i) {
-        i += 1
-        if positional || !string.starts_with(a, "-") || a == "-" {
-            list.push(mut paths, string.from(a))
-        } else if a == "--" {
-            positional = true
-        } else if a == "--help" {
-            stdout.write_line(out, "Usage: hdu [-s] [-b|-k|-h] [-j N] [PATH...]")
-                ?=> |_| "cannot write help"
+) -> Result[(), String] {
+    let cfg = match parse_words(collect_argv(argv)) {
+        Help(text) => {
+            stdout.write(out, text) ?=> |_| "cannot write help"
             return Ok(())
-        } else if a == "-j" {
-            let Some(v) = args.get(argv, i) else {
-                return Error("-j needs a value")
-            }
-            i += 1
-            jobs = int.parse(v) ?=> |_| "invalid thread count"
-            if jobs == 0 {
-                return Error("expected positive thread count")
-            }
-        } else {
-            for b in string.as_bytes(string.slice(a, 1, string.byte_len(a))) {
-                match b {
-                    b's' => {
-                        summary = true
-                    },
-                    b'b' => {
-                        apparent = true
-                        unit = 1
-                    },
-                    b'k' => {
-                        unit = 1024
-                    },
-                    b'h' => {
-                        unit = 0
-                    },
-                    _ => return Error("unknown option \(a)"),
-                }
-            }
-        }
-    }
-    if list.is_empty(paths) {
-        list.push(mut paths, ".")
+        },
+        Usage(msg) => return Error(msg),
+        Ready(take cfg) => take cfg,
     }
     let mut buf = string.new()
     let result = fswalk.disk_usage(
         root,
         tasks,
         grant,
-        paths,
-        jobs,
-        summary,
-        scoped fn(label: String, u: fswalk.Usage) -> Result[(), String] waits {
-            let n = if apparent {
+        cfg.paths,
+        cfg.jobs,
+        cfg.summary,
+        scoped fn(label: String, u: fswalk.Usage) -> Result[(), String] {
+            let n = if cfg.apparent {
                 u.apparent
             } else {
                 u.allocated
             }
-            let amount = if unit == 0 {
+            let amount = if cfg.unit == 0 {
                 fswalk.human(n)
             } else {
-                "\((n+unit-1)/unit)"
+                "\((n+cfg.unit-1)/cfg.unit)"
             }
             string.push(mut buf, amount)
             string.push(mut buf, "\t")

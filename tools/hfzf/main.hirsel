@@ -1,33 +1,105 @@
-pub fn main(argv: Args, input: Stdin, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
-    let mut query = ""
-    let mut ignore_case = false
-    let mut limit = 0u64
-    let mut i = 0u64
-    while i < args.len(argv) {
-        let Some(arg) = args.get(argv, i) else {
-            break
+type Config {
+    query: String,
+    ignore_case: bool,
+    limit: u64,
+}
+
+type ParseResult = Help(String) | Ready(Config) | Usage(String)
+
+fn build_spec() -> (cli.Spec, cli.Value, cli.Value, cli.Switch, cli.Switch, cli.Int, cli.Arg) {
+    let mut s = cli.spec(
+        "hfzf",
+        "Filter and rank lines from stdin using fuzzy subsequence matching.",
+    )
+    let top = cli.root(s)
+    let filter = cli.value(mut s, top, "filter", Some('f'), "QUERY", "Fuzzy filter query")
+    let query = cli.value(mut s, top, "query", None, "QUERY", "Initial fuzzy query")
+    let ignore_case = cli.switch(mut s, top, "ignore-case", Some('i'), "Case-insensitive match")
+    let case_sensitive = cli.switch(
+        mut s,
+        top,
+        "case-sensitive",
+        None,
+        "Case-sensitive match (also +i)",
+    )
+    let limit = cli.integer(mut s, top, "limit", None, "N", "Maximum number of ranked rows to emit")
+    let pos_query = cli.arg(mut s, top, "QUERY", "Positional fuzzy query", false)
+    (take s, filter, query, ignore_case, case_sensitive, limit, pos_query)
+}
+
+fn normalize_words(words: List[String]) -> List[String] {
+    let mut out: List[String] = list.with_capacity(list.len(words))
+    let mut flags = true
+    for w in words {
+        if !flags {
+            list.push(mut out, clone(w))
+            continue
         }
-        if (arg == "-f" || arg == "--filter" || arg == "--query") && i + 1 < args.len(argv) {
-            let Some(q) = args.get(argv, i + 1) else {
-                break
-            };
-            query = string.from(q);
-            i += 1
-        } else if arg == "-i" {
-            ignore_case = true
-        } else if arg == "+i" {
-            ignore_case = false
-        } else if arg == "--limit" && i + 1 < args.len(argv) {
-            let Some(n) = args.get(argv, i + 1) else {
-                break
-            };
-            let parsed = std.hex.parse_u64(n) ?=> |_| Exit(status: 2);
-            limit = parsed;
-            i += 1
-        } else if !string.starts_with(arg, "-") {
-            query = string.from(arg)
+        if w == "--" {
+            flags = false
+            list.push(mut out, "--")
+        } else if w == "+i" {
+            list.push(mut out, "--case-sensitive")
+        } else {
+            list.push(mut out, clone(w))
         }
-        i += 1
+    }
+    out
+}
+
+fn parse_words(words: List[String]) -> ParseResult {
+    let (s, filter_f, query_f, icase_f, csens_f, limit_f, pos_f) = build_spec()
+    let top = cli.root(s)
+    match cli.parse_words(s, normalize_words(words), None, 8) {
+        Help(at) => Help(cli.help(s, at, 80)),
+        Version => Help(cli.help(s, top, 80)),
+        Failed(f) => Usage(cli.report(s, f)),
+        Run(m) => {
+            let query = if let Some(q) = cli.value_of(m, filter_f) {
+                string.from(q)
+            } else if let Some(q) = cli.value_of(m, query_f) {
+                string.from(q)
+            } else if let Some(q) = cli.arg_of(m, pos_f) {
+                string.from(q)
+            } else {
+                string.new()
+            }
+            let ignore_case = cli.is_on(m, icase_f) && !cli.is_on(m, csens_f)
+            let limit = match cli.int_of(m, limit_f) {
+                Some(n) => {
+                    if n < 0 {
+                        return Usage("negative limit")
+                    }
+                    int.narrow(n)
+                },
+                None => 0u64,
+            }
+            Ready(Config(query: take query, ignore_case, limit))
+        },
+    }
+}
+
+fn collect_argv(argv: Args) -> List[String] {
+    let mut words: List[String] = list.with_capacity(args.len(argv))
+    for i in 0u64 .. args.len(argv) {
+        if let Some(w) = args.get(argv, i) {
+            list.push(mut words, string.from(w))
+        }
+    }
+    words
+}
+
+pub fn main(argv: Args, input: Stdin, out: Stdout, err: Stderr) -> Result[(), Exit] {
+    let cfg = match parse_words(collect_argv(argv)) {
+        Help(text) => {
+            stdout.write(out, text) ?=> |_| Exit(status: 2)
+            return Ok(())
+        },
+        Usage(msg) => {
+            let _ = stderr.write_line(err, "hfzf: \(msg)")
+            return Error(Exit(status: 2))
+        },
+        Ready(take cfg) => take cfg,
     }
     let mut data: Bytes = list.new()
     let mut chunk: Bytes = list.with_capacity(65536)
@@ -40,7 +112,7 @@ pub fn main(argv: Args, input: Stdin, out: Stdout, err: Stderr) -> Result[(), Ex
         list.append(mut data, chunk)
     }
     let text = string.lossy_utf8(data)
-    let rows = fuzzy.filter(query, text, ignore_case, limit)
+    let rows = fuzzy.filter(cfg.query, text, cfg.ignore_case, cfg.limit)
     for row in rows {
         stdout.write_line(out, row.text) ?=> |_| Exit(status: 2)
     }

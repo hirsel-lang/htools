@@ -108,16 +108,28 @@ type Layer {
     previous: Option[u64],
 }
 
+fn has_entry(batch: scan_files.Listing, needle: Bytes) -> bool {
+    let mut at = 0u64
+    for e in batch.entries {
+        let start = at
+        at = e.end
+        if list.slice(batch.names, start, at) == needle {
+            return true
+        }
+    }
+    false
+}
+
 fn rules(
     root: Dir,
     path: String,
-    names: String,
+    batch: scan_files.Listing,
     mut layers: List[Layer],
     previous: Option[u64],
-) -> Option[u64] waits {
+) -> Option[u64] {
     let mut top = previous
     for name in [".gitignore", ".ignore", ".fdignore"] {
-        if !string.contains(names, name) {
+        if !has_entry(batch, string.as_bytes(name)) {
             continue
         }
         let mut text = string.new()
@@ -194,8 +206,8 @@ fn traverse(
     paths: List[String],
     c: Filter,
     measure: bool,
-    emit: scoped fn(Entry, Usage) -> Result[(), String] waits,
-) -> Result[(), String] waits {
+    emit: scoped fn(Entry, Usage) -> Result[(), String],
+) -> Result[(), String] {
     let mut matcher = compile(c)?
     let mut seen: std.set.Set[(u64, u64)] = std.set.new()
     for label in paths {
@@ -240,17 +252,17 @@ fn traverse(
                 Names
             },
             mut dirs,
-            scoped fn(folder: Folder) -> String {
-                clone(folder.path)
+            scoped fn(folder: Folder) -> Bytes {
+                clone(string.as_bytes(folder.path))
             },
             scoped fn(
                 mut queue: List[Folder],
                 i: u64,
                 batch: scan_files.Listing,
-            ) -> Result[(), String] waits {
+            ) -> Result[(), String] {
                 let mut at = 0u64
                 let layer = if c.ignore {
-                    rules(root, queue[i].path, batch.names, mut layers, queue[i].layer)
+                    rules(root, queue[i].path, batch, mut layers, queue[i].layer)
                 } else {
                     None
                 }
@@ -274,7 +286,9 @@ fn traverse(
                         }
                         continue
                     }
-                    let name = string.slice(batch.names, start, at)
+                    let Some(name) = string.view_utf8(list.slice(batch.names, start, at)) else {
+                        continue
+                    }
                     let descend = directory && depth < c.max_depth && visible(c, name, depth)
                     let selected = !measure && matches(c, mut matcher, name, e.kind, depth)
                     if !selected && !descend {
@@ -345,8 +359,8 @@ pub fn walk(
     grant: Cores,
     paths: List[String],
     c: Filter,
-    emit: scoped fn(Entry) -> Result[(), String] waits,
-) -> Result[(), String] waits {
+    emit: scoped fn(Entry) -> Result[(), String],
+) -> Result[(), String] {
     traverse(
         root,
         tasks,
@@ -354,7 +368,7 @@ pub fn walk(
         paths,
         c,
         false,
-        scoped fn(e: Entry, _size: Usage) -> Result[(), String] waits {
+        scoped fn(e: Entry, _size: Usage) -> Result[(), String] {
             emit(e)
         },
     )
@@ -367,8 +381,8 @@ pub fn disk_usage(
     paths: List[String],
     jobs: u64,
     summary: bool,
-    emit: scoped fn(String, Usage) -> Result[(), String] waits,
-) -> Result[(), String] waits {
+    emit: scoped fn(String, Usage) -> Result[(), String],
+) -> Result[(), String] {
     let mut c = defaults()
     c.hidden = true
     c.ignore = false
@@ -380,7 +394,7 @@ pub fn disk_usage(
         paths,
         c,
         true,
-        scoped fn(e: Entry, size: Usage) -> Result[(), String] waits {
+        scoped fn(e: Entry, size: Usage) -> Result[(), String] {
             if !summary || e.depth == 0 {
                 emit(e.label, size)?
             }
@@ -424,12 +438,12 @@ fn child(base: String, name: String) -> String {
     }
 }
 
-fn resolve(root: Dir, label: String) -> Result[String, String] waits {
+fn resolve(root: Dir, label: String) -> Result[String, String] {
     let mut parts: List[String] = list.new()
     if !string.starts_with(label, "/") {
         let cwd = std.dir.cwd_relative(root) ?=> |_| "cannot locate working directory"
         for component in cwd {
-            let Some(name) = std.dir.name_text(component) else {
+            let Some(name) = std.dir.path_text(component) else {
                 return Error("non-UTF-8 directory")
             }
             list.push(mut parts, string.from(name))

@@ -1,0 +1,18 @@
+@test
+fn cli_parses_query_case_and_limit() {
+    let Help(h) = parse_words(["--help"]) else {
+        fail("expected help")
+    }
+    assert(string.contains(h, "hfzf"))
+    let Ready(cfg) = parse_words(["-i", "--limit", "10", "-f", "abc"]) else {
+        fail("expected valid config")
+    }
+    assert(cfg.ignore_case && cfg.limit == 10 && cfg.query == "abc")
+    let Ready(cs) = parse_words(["+i", "xyz"]) else {
+        fail("expected +i config")
+    }
+    assert(!cs.ignore_case && cs.query == "xyz")
+    let Usage(_) = parse_words(["--limit", "-1"]) else {
+        fail("expected negative limit rejection")
+    }
+}

@@ -1,0 +1,18 @@
+@test
+fn cli_parses_color_plain_language_and_defaults() {
+    let Help(h) = parse_words(["--help"]) else {
+        fail("expected help")
+    }
+    assert(string.contains(h, "hbat"))
+    let Ready(cfg) = parse_words(["-n", "-l", "rust", "--color=auto", "foo.rs"]) else {
+        fail("expected valid config")
+    }
+    assert(cfg.number && cfg.language == "rust" && cfg.mode == "auto" && cfg.paths == ["foo.rs"])
+    let Ready(plain) = parse_words(["-p"]) else {
+        fail("expected plain config")
+    }
+    assert(plain.mode == "never" && plain.paths == ["-"])
+    let Usage(_) = parse_words(["--color=invalid"]) else {
+        fail("expected invalid color rejection")
+    }
+}

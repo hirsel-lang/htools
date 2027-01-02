@@ -1,56 +1,136 @@
-pub fn main(
-    argv: Args,
-    root: Dir,
-    input: Stdin,
-    out: Stdout,
-    err: Stderr,
-) -> Result[(), Exit] waits {
-    let mut paths: List[String] = []
-    let mut labels: List[String] = []
-    let mut context = 3u64
-    let mut options = true
-    let mut i = 0u64
-    while i < args.len(argv) {
-        let arg = option.unwrap(args.get(argv, i))
-        i += 1
-        if !options || !string.starts_with(arg, "-") || arg == "-" {
-            list.push(mut paths, string.from(arg))
-        } else if arg == "--" {
-            options = false
-        } else if arg == "--label" || arg == "-L" || arg == "-U" {
-            let Some(v) = args.get(argv, i) else {
-                return Error(Exit(status: 2))
-            }
-            i += 1
-            if arg == "-U" {
-                context = int.parse(v) ?=> |_| Exit(status: 2)
-            } else {
-                list.push(mut labels, string.from(v))
-            }
-        } else if let Some(label) = string.strip_prefix(arg, "--label=") {
-            list.push(mut labels, string.from(label))
-        } else if let Some(n) = string.strip_prefix(arg, "-U") {
-            context = int.parse(n) ?=> |_| Exit(status: 2)
-        } else if let Some(n) = string.strip_prefix(arg, "--unified=") {
-            context = int.parse(n) ?=> |_| Exit(status: 2)
-        } else if arg != "-u" && arg != "--unified" {
-            return Error(Exit(status: 2))
+type Config {
+    old_path: String,
+    new_path: String,
+    old_label: String,
+    new_label: String,
+    context: u64,
+}
+
+type ParseResult = Help(String) | Ready(Config) | Usage(String)
+
+fn build_spec() -> (cli.Spec, cli.Switch, cli.Int, cli.Many, cli.Arg, cli.Arg) {
+    let mut s = cli.spec("hdiff", "Compare files line by line in unified diff format.")
+    let top = cli.root(s)
+    let unified = cli.switch(
+        mut s,
+        top,
+        "unified",
+        Some('u'),
+        "Output unified diff with 3 context lines",
+    )
+    let context = cli.integer(
+        mut s,
+        top,
+        "context",
+        Some('U'),
+        "N",
+        "Number of unified context lines",
+    )
+    let labels = cli.many(
+        mut s,
+        top,
+        "label",
+        Some('L'),
+        "NAME",
+        "Use NAME instead of file path in header (at most twice)",
+    )
+    let old_arg = cli.arg(mut s, top, "OLD", "Original file path", true)
+    let new_arg = cli.arg(mut s, top, "NEW", "Modified file path", true)
+    (take s, unified, context, labels, old_arg, new_arg)
+}
+
+fn normalize_words(words: List[String]) -> List[String] {
+    let mut out: List[String] = list.with_capacity(list.len(words))
+    let mut flags = true
+    for w in words {
+        if !flags {
+            list.push(mut out, clone(w))
+            continue
+        }
+        if w == "--" {
+            flags = false
+            list.push(mut out, "--")
+        } else if let Some(n) = string.strip_prefix(w, "--unified=") {
+            list.push(mut out, "--context")
+            list.push(mut out, string.from(n))
+        } else {
+            list.push(mut out, clone(w))
         }
     }
-    if list.len(paths) != 2 || list.len(labels) > 2 {
-        stderr.write_line(err, "usage: hdiff [-U N] [--label NAME]... OLD NEW")
-            ?=> |_| Exit(status: 2)
-        return Error(Exit(status: 2))
+    out
+}
+
+fn parse_words(words: List[String]) -> ParseResult {
+    let (s, _u_f, ctx_f, labels_f, old_f, new_f) = build_spec()
+    let top = cli.root(s)
+    match cli.parse_words(s, normalize_words(words), None, 8) {
+        Help(at) => Help(cli.help(s, at, 80)),
+        Version => Help(cli.help(s, top, 80)),
+        Failed(f) => Usage(cli.report(s, f)),
+        Run(m) => {
+            let context = match cli.int_of(m, ctx_f) {
+                Some(n) => {
+                    if n < 0 {
+                        return Usage("negative context line count")
+                    }
+                    int.narrow(n)
+                },
+                None => 3u64,
+            }
+            let labels = cli.many_of(m, labels_f)
+            if list.len(labels) > 2 {
+                return Usage("at most two --label values are allowed")
+            }
+            let old_path = string.from(option.unwrap(cli.arg_of(m, old_f)))
+            let new_path = string.from(option.unwrap(cli.arg_of(m, new_f)))
+            let old_label = if list.len(labels) >= 1 {
+                string.from(labels[0])
+            } else {
+                clone(old_path)
+            }
+            let new_label = if list.len(labels) >= 2 {
+                string.from(labels[1])
+            } else {
+                clone(new_path)
+            }
+            Ready(Config(
+                old_path: take old_path,
+                new_path: take new_path,
+                old_label: take old_label,
+                new_label: take new_label,
+                context,
+            ))
+        },
+    }
+}
+
+fn collect_argv(argv: Args) -> List[String] {
+    let mut words: List[String] = list.with_capacity(args.len(argv))
+    for i in 0u64 .. args.len(argv) {
+        if let Some(w) = args.get(argv, i) {
+            list.push(mut words, string.from(w))
+        }
+    }
+    words
+}
+
+pub fn main(argv: Args, root: Dir, input: Stdin, out: Stdout, err: Stderr) -> Result[(), Exit] {
+    let cfg = match parse_words(collect_argv(argv)) {
+        Help(text) => {
+            stdout.write(out, text) ?=> |_| Exit(status: 2)
+            return Ok(())
+        },
+        Usage(msg) => {
+            let _ = stderr.write_line(err, msg)
+            return Error(Exit(status: 2))
+        },
+        Ready(take cfg) => take cfg,
     }
     let mut a: Bytes = []
     let mut b: Bytes = []
-    std.file.read(root, mut a, paths[0]) ?=> |_| Exit(status: 2)
-    std.file.read(root, mut b, paths[1]) ?=> |_| Exit(status: 2)
-    while list.len(labels) < 2 {
-        let at = list.len(labels)
-        list.push(mut labels, string.from(paths[at]))
-    }
-    let patch = diff.unified_bytes(a, b, labels[0], labels[1], context)
+    std.file.read(root, mut a, cfg.old_path) ?=> |_| Exit(status: 2)
+    std.file.read(root, mut b, cfg.new_path) ?=> |_| Exit(status: 2)
+    let patch = diff.unified_bytes(a, b, cfg.old_label, cfg.new_label, cfg.context)
     if list.is_empty(patch) {
         return Ok(())
     }

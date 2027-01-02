@@ -1,0 +1,17 @@
+@test
+fn cli_parses_modes_width_and_defaults() {
+    let Help(h) = parse_words(["--help"]) else {
+        fail("expected help")
+    }
+    assert(string.contains(h, "hmd"))
+    let Ready(cfg) = parse_words(["--ansi", "--width", "100", "README.md"]) else {
+        fail("expected valid config")
+    }
+    assert(cfg.ansi && !cfg.trusted && cfg.width == 100 && cfg.paths == ["README.md"])
+    let Usage(_) = parse_words(["--ansi", "--html"]) else {
+        fail("expected mutually exclusive mode rejection")
+    }
+    let Usage(_) = parse_words(["--width", "0"]) else {
+        fail("expected zero width rejection")
+    }
+}

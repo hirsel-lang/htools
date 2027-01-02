@@ -23,6 +23,8 @@ pub opaque type Counter {
     in_word: bool,
     scalar: u32,
     remaining: u8,
+    min_cont: u8,
+    max_cont: u8,
 }
 
 pub fn start(fields: u8) -> Counter noalloc {
@@ -33,6 +35,8 @@ pub fn start(fields: u8) -> Counter noalloc {
         in_word: false,
         scalar: 0,
         remaining: 0,
+        min_cont: 128,
+        max_cont: 191,
     )
 }
 
@@ -89,27 +93,59 @@ fn characters(input: Bytes) -> u64 noalloc {
 }
 
 // The column after a byte that is not printable ASCII.
+// Enforces RFC 3629 UTF-8 byte ranges so overlong encodings, UTF-16 surrogates,
+// and code points above U+10FFFF never decode into display columns.
 fn odd_byte(mut s: Counter, column: u64, b: u8) -> u64 {
-    if b >= 128 && b < 192 && s.remaining > 0 {
-        s.scalar = (s.scalar << 6) | int.widen(b & 63)
-        s.remaining -= 1
-        if s.remaining == 0 {
-            if let Some(c) = char.from_u32(s.scalar) {
-                return column + term.char_width(c)
+    if s.remaining > 0 {
+        if b >= s.min_cont && b <= s.max_cont {
+            s.scalar = (s.scalar << 6) | int.widen(b & 63)
+            s.remaining -= 1
+            s.min_cont = 128
+            s.max_cont = 191
+            if s.remaining == 0 {
+                if let Some(c) = char.from_u32(s.scalar) {
+                    return column + term.char_width(c)
+                }
             }
+            return column
         }
-        return column
+        s.remaining = 0
+        s.min_cont = 128
+        s.max_cont = 191
     }
-    s.remaining = 0
     if b >= 194 && b <= 244 {
-        s.remaining = if b < 224 {
-            1
+        if b < 224 {
+            s.remaining = 1
+            s.min_cont = 128
+            s.max_cont = 191
+            s.scalar = int.widen(b & 31)
         } else if b < 240 {
-            2
+            s.remaining = 2
+            s.min_cont = if b == 224 {
+                160
+            } else {
+                128
+            }
+            s.max_cont = if b == 237 {
+                159
+            } else {
+                191
+            }
+            s.scalar = int.widen(b & 15)
         } else {
-            3
+            s.remaining = 3
+            s.min_cont = if b == 240 {
+                144
+            } else {
+                128
+            }
+            s.max_cont = if b == 244 {
+                143
+            } else {
+                191
+            }
+            s.scalar = int.widen(b & 7)
         }
-        s.scalar = int.widen(b & (63u8 >> s.remaining))
         return column
     }
     if b == 10 || b == 13 || b == 12 {

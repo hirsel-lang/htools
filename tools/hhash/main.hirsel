@@ -1,10 +1,66 @@
+type Config {
+    algorithm: checksum.Algorithm,
+    checking: bool,
+    paths: List[String],
+}
+
+type ParseResult = Help(String) | Ready(Config) | Usage(String)
+
+fn build_spec() -> (cli.Spec, cli.Switch, cli.Switch, cli.Switch, cli.Rest) {
+    let mut s = cli.spec("hhash", "Compute or verify SHA-256 and BLAKE3 checksums.")
+    let top = cli.root(s)
+    let sha256 = cli.switch(mut s, top, "sha256", None, "Use SHA-256 (default)")
+    let blake3 = cli.switch(mut s, top, "blake3", None, "Use BLAKE3")
+    let check = cli.switch(mut s, top, "check", Some('c'), "Verify checksums from manifest files")
+    let paths = cli.rest(mut s, top, "FILE", "Files to hash or check (default stdin)", false)
+    (take s, sha256, blake3, check, paths)
+}
+
+fn parse_words(words: List[String]) -> ParseResult {
+    let (s, sha256_f, blake3_f, check_f, paths_f) = build_spec()
+    let top = cli.root(s)
+    match cli.parse_words(s, words, None, 8) {
+        Help(at) => Help(cli.help(s, at, 80)),
+        Version => Help(cli.help(s, top, 80)),
+        Failed(f) => Usage(cli.report(s, f)),
+        Run(m) => {
+            if cli.is_on(m, sha256_f) && cli.is_on(m, blake3_f) {
+                return Usage("choose either --sha256 or --blake3")
+            }
+            let algorithm: checksum.Algorithm = if cli.is_on(m, blake3_f) {
+                Blake3
+            } else {
+                Sha256
+            }
+            let mut paths: List[String] = []
+            for p in cli.rest_of(m, paths_f) {
+                list.push(mut paths, string.from(p))
+            }
+            if list.is_empty(paths) {
+                list.push(mut paths, "-")
+            }
+            Ready(Config(algorithm, checking: cli.is_on(m, check_f), paths: take paths))
+        },
+    }
+}
+
+fn collect_argv(argv: Args) -> List[String] {
+    let mut words: List[String] = list.with_capacity(args.len(argv))
+    for i in 0u64 .. args.len(argv) {
+        if let Some(w) = args.get(argv, i) {
+            list.push(mut words, string.from(w))
+        }
+    }
+    words
+}
+
 fn local_path(path: String) -> String {
     let mut name = string.new()
     std.host_path.normalize(mut name, path)
     name
 }
 
-fn source(d: Dir, input: Stdin, path: String) -> Result[std.io.Input, ()] waits {
+fn source(d: Dir, input: Stdin, path: String) -> Result[std.io.Input, ()] {
     if path == "-" {
         return Ok(Stdin(input))
     }
@@ -17,7 +73,7 @@ fn digest(
     path: String,
     algorithm: checksum.Algorithm,
     mut buf: Bytes,
-) -> Result[Inline[u8, 32], ()] waits {
+) -> Result[Inline[u8, 32], ()] {
     let mut src = source(d, input, path)?
     let mut h = checksum.start(algorithm)
     loop {
@@ -41,7 +97,7 @@ fn check(
     path: String,
     algorithm: checksum.Algorithm,
     mut buf: Bytes,
-) -> Result[bool, ()] waits {
+) -> Result[bool, ()] {
     let mut lines = std.io.lines(source(d, input, path)?, 65536)
     let mut line = string.new()
     let mut good = true
@@ -67,44 +123,25 @@ fn check(
     Ok(found && good)
 }
 
-pub fn main(argv: Args, input: Stdin, out: Stdout, err: Stderr, d: Dir) -> Result[(), Exit] waits {
-    let mut algorithm: checksum.Algorithm = Sha256
-    let mut checking = false
-    let mut literal = false
-    let mut paths: List[String] = []
-    for i in 0u64 .. args.len(argv) {
-        let Some(arg) = args.get(argv, i) else {
-            continue
-        }
-        if literal || arg == "-" || !string.starts_with(arg, "-") {
-            list.push(mut paths, clone(arg))
-        } else if arg == "--" {
-            literal = true
-        } else if arg == "--blake3" {
-            algorithm = Blake3
-        } else if arg == "--sha256" {
-            algorithm = Sha256
-        } else if arg == "-c" || arg == "--check" {
-            checking = true
-        } else if arg == "--help" {
-            stdout.write(out, "usage: hhash [--sha256|--blake3] [-c] [FILE...]\n")
-                ?=> |_| Exit(status: 1);
+pub fn main(argv: Args, input: Stdin, out: Stdout, err: Stderr, d: Dir) -> Result[(), Exit] {
+    let cfg = match parse_words(collect_argv(argv)) {
+        Help(text) => {
+            stdout.write(out, text) ?=> |_| Exit(status: 1)
             return Ok(())
-        } else {
-            let _ = stderr.write(err, "hhash: invalid option \(arg)\n");
+        },
+        Usage(msg) => {
+            let _ = stderr.write(err, "hhash: \(msg)")
             return Error(Exit(status: 1))
-        }
-    }
-    if list.len(paths) == 0 {
-        list.push(mut paths, "-")
+        },
+        Ready(take cfg) => take cfg,
     }
     let mut buf: Bytes = list.with_capacity(262144)
     let mut failed = false
-    for path in paths {
-        let result = if checking {
-            check(d, input, out, path, algorithm, mut buf)
+    for path in cfg.paths {
+        let result = if cfg.checking {
+            check(d, input, out, path, cfg.algorithm, mut buf)
         } else {
-            match digest(d, input, path, algorithm, mut buf) {
+            match digest(d, input, path, cfg.algorithm, mut buf) {
                 Ok(value) => {
                     stdout.write(out, checksum.record(value, path)) ?=> |_| Exit(status: 1)
                     Ok(true)
@@ -115,11 +152,11 @@ pub fn main(argv: Args, input: Stdin, out: Stdout, err: Stderr, d: Dir) -> Resul
         match result {
             Ok(true) => {},
             Ok(false) => {
-                let _ = stderr.write(err, "hhash: verification failed for \(path)\n");
+                let _ = stderr.write(err, "hhash: verification failed for \(path)\n")
                 failed = true
             },
             Error(_) => {
-                let _ = stderr.write(err, "hhash: cannot read \(path)\n");
+                let _ = stderr.write(err, "hhash: cannot read \(path)\n")
                 failed = true
             },
         }

@@ -19,10 +19,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/scan",
                 major: 1,
-                root: "sha256:548657f93e14939b0fbaa4efb5cbfdcf325e28c70008d7e5dbe05767e78ff08c",
+                root: "sha256:6bc6e725da0bda9cc6860593b5675be3334890c1b3005e526a4828b2b6f0b4aa",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/formats",
-                    rev: "b4138fc0cf2c674a8b91a1791d9234d8eda2376b",
+                    rev: "e74c27d579825458c12815d56bd6880d7ca494ce",
                     dir: Some("packages/scan"),
                 ),
                 authority: [],

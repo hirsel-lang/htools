@@ -7,6 +7,19 @@ pkg_v1.Package(
     sources: [("main.hirsel", "main")],
     dependencies: [
         (
+            "cli",
+            Published(
+                package: "hirsel.ai/cli",
+                major: 2,
+                root: "sha256:af89040ba701533d6caab3eb8c65ba796d0c28b48ddb6f9f8d184a6c322a0cfd",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/cli",
+                    rev: "dd95a173514490633ace9e5cbb97de14c58ca2a6",
+                ),
+                authority: [Args, Env, Stdout, Stderr],
+            ),
+        ),
+        (
             "awk",
             Path(package: "hirsel.ai/awk", major: 0, path: "../../packages/awk", authority: []),
         ),
@@ -14,4 +27,10 @@ pkg_v1.Package(
     ],
     program: Some(Program(grants: Some([Args, Stdin, Stdout, Stderr, ReadOnlyDir(".")]))),
     build: Some(Build(root_limit: Some(1073741824))),
+    tests: Some(Tests(
+        sources: [("laws.hirsel", "main")],
+        root_limit: Some(67108864),
+        grants: [],
+        runs: [],
+    )),
 )

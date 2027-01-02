@@ -9,23 +9,23 @@ pub fn version() -> String {
 }
 
 pub fn subsequence(query: String, text: String, ignore_case: bool) -> bool {
-    strsim.subsequence(strsim.fuzzy_pattern(query, ignore_case), text)
+    has_subsequence(fuzzy_pattern(query, ignore_case), text)
 }
 
 pub fn score(query: String, text: String, ignore_case: bool) -> Option[i64] {
-    strsim.fuzzy_score(strsim.fuzzy_pattern(query, ignore_case), text)
+    fuzzy_score(fuzzy_pattern(query, ignore_case), text)
 }
 
-fn find(pattern: strsim.FuzzyPattern, text: String) -> Option[Match] {
-    let Some(take found) = strsim.fuzzy_match(pattern, text) else {
+fn find(pattern: FuzzyPattern, text: String) -> Option[Match] {
+    let Some(take found) = fuzzy_align(pattern, text) else {
         return None
     }
-    let strsim.FuzzyMatch(score, positions: take positions) = take found
+    let FuzzyMatch(score, positions: take positions) = take found
     Some(Match(text: string.from(text), score, positions: take positions))
 }
 
 pub fn fuzzy_match(query: String, text: String, ignore_case: bool) -> Option[Match] {
-    find(strsim.fuzzy_pattern(query, ignore_case), text)
+    find(fuzzy_pattern(query, ignore_case), text)
 }
 
 // Reject impossible lines before alignment. Only ASCII inputs can safely
@@ -66,7 +66,7 @@ fn keep_best(mut best: Heap[(i64, u64)], limit: u64, score: i64, remaining: u64)
 }
 
 pub fn filter(query: String, input: String, ignore_case: bool, limit: u64) -> List[Match] {
-    let pattern = strsim.fuzzy_pattern(query, ignore_case)
+    let pattern = fuzzy_pattern(query, ignore_case)
     let pairs = ascii_pairs(query, input, ignore_case)
     let end = string.byte_len(input)
     let limited = limit > 0 && limit < end
@@ -80,7 +80,7 @@ pub fn filter(query: String, input: String, ignore_case: bool, limit: u64) -> Li
             continue
         }
         if limited {
-            if let Some(value) = strsim.fuzzy_score(pattern, line) {
+            if let Some(value) = fuzzy_score(pattern, line) {
                 // Shorter suffixes lose ties, so a later line is evicted first.
                 keep_best(mut best, limit, value, end - start)
             }

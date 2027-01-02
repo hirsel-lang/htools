@@ -1,7 +1,7 @@
 pkg_v1.Package(
     name: "hirsel.ai/highlight",
     version: "0.1.0",
-    min_hirsel: "0.6.0",
+    min_hirsel: "0.7.0",
     description: Some("Multi-language syntax tokenizer and ANSI terminal highlighter over hirsel.ai/term."),
     charge: ChargeV1,
     sources: [("highlight.hirsel", "highlight")],
@@ -12,10 +12,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/term",
                 major: 1,
-                root: "sha256:ec08a831b0556dfb78d3008a434f418c9fe6e1a312cbb434cfbd67f83b046499",
+                root: "sha256:76540d956ea0d98b6df91835cd578f666f255973b50e2a4189787b98d4dbe437",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/term",
-                    rev: "6c4e1ccbec8422673628aa3f84d33f34191cd9b4",
+                    rev: "4d92ef41a9ef60be69740ba12c6bf4849aeb83a4",
                 ),
                 authority: [],
             ),

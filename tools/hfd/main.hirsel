@@ -1,3 +1,132 @@
+type Config {
+    walk: fswalk.Filter,
+    paths: List[String],
+    implicit: bool,
+}
+
+type ParseResult = Help(String) | Ready(Config) | Usage(String)
+
+fn build_spec() -> (
+    cli.Spec,
+    cli.Switch,
+    cli.Switch,
+    cli.Switch,
+    cli.Many,
+    cli.Many,
+    cli.Int,
+    cli.Int,
+    cli.Arg,
+    cli.Rest,
+) {
+    let mut s = cli.spec("hfd", "Fast parallel file finder with glob and gitignore filtering.")
+    let top = cli.root(s)
+    let hidden = cli.switch(mut s, top, "hidden", Some('H'), "Include hidden files and directories")
+    let no_ignore = cli.switch(mut s, top, "no-ignore", Some('I'), "Do not respect ignore files")
+    let wildcard = cli.switch(
+        mut s,
+        top,
+        "glob",
+        Some('g'),
+        "Match pattern as a glob instead of regex",
+    )
+    let kinds = cli.many(
+        mut s,
+        top,
+        "type",
+        Some('t'),
+        "KIND",
+        "Filter by entry type: f|file, d|directory, l|symlink",
+    )
+    let extensions = cli.many(mut s, top, "extension", Some('e'), "EXT", "Filter by file extension")
+    let threads = cli.integer(mut s, top, "threads", Some('j'), "N", "Number of worker tasks")
+    let max_depth = cli.integer(
+        mut s,
+        top,
+        "max-depth",
+        Some('d'),
+        "DEPTH",
+        "Maximum directory traversal depth",
+    )
+    let pattern = cli.arg(mut s, top, "PATTERN", "Search pattern", false)
+    let paths = cli.rest(mut s, top, "PATH", "Root directories to search", false)
+    (take s, hidden, no_ignore, wildcard, kinds, extensions, threads, max_depth, pattern, paths)
+}
+
+fn parse_words(words: List[String]) -> ParseResult {
+    let (
+        s,
+        hidden_f,
+        no_ignore_f,
+        glob_f,
+        kinds_f,
+        ext_f,
+        jobs_f,
+        depth_f,
+        pattern_f,
+        paths_f,
+    ) = build_spec()
+    let top = cli.root(s)
+    match cli.parse_words(s, words, None, 8) {
+        Help(at) => Help(cli.help(s, at, 80)),
+        Version => Help(cli.help(s, top, 80)),
+        Failed(f) => Usage(cli.report(s, f)),
+        Run(m) => {
+            let mut walk = fswalk.defaults()
+            walk.hidden = cli.is_on(m, hidden_f)
+            walk.ignore = !cli.is_on(m, no_ignore_f)
+            walk.wildcard = cli.is_on(m, glob_f)
+            for v in cli.many_of(m, kinds_f) {
+                list.push(
+                    mut walk.kinds,
+                    match v {
+                        "f" | "file" => File,
+                        "d" | "directory" => Directory,
+                        "l" | "symlink" => Symlink,
+                        _ => return Usage("unsupported type \(v)"),
+                    },
+                )
+            }
+            for v in cli.many_of(m, ext_f) {
+                list.push(mut walk.extensions, string.from(v))
+            }
+            if let Some(n) = cli.int_of(m, depth_f) {
+                if n < 0 {
+                    return Usage("invalid depth")
+                }
+                walk.max_depth = int.narrow(n)
+            }
+            if let Some(n) = cli.int_of(m, jobs_f) {
+                if n <= 0 {
+                    return Usage("expected positive thread count")
+                }
+                walk.jobs = int.narrow(n)
+            }
+            if let Some(p) = cli.arg_of(m, pattern_f) {
+                walk.pattern = string.from(p)
+            }
+            let mut paths: List[String] = []
+            for p in cli.rest_of(m, paths_f) {
+                list.push(mut paths, string.from(p))
+            }
+            let implicit = list.is_empty(paths)
+            if implicit {
+                list.push(mut paths, ".")
+            }
+            Ready(Config(walk: take walk, paths: take paths, implicit))
+        },
+    }
+}
+
+fn collect_argv(argv: Args) -> List[String] {
+    let mut words: List[String] = list.with_capacity(args.len(argv))
+    for i in 0u64 .. args.len(argv) {
+        if let Some(w) = args.get(argv, i) {
+            list.push(mut words, string.from(w))
+        }
+    }
+    words
+}
+
 pub fn main(
     argv: Args,
     out: Stdout,
@@ -5,87 +134,24 @@ pub fn main(
     root: Dir,
     tasks: Tasks,
     grant: Cores,
-) -> Result[(), String] waits {
-    let mut c = fswalk.defaults()
-    let mut paths: List[String] = []
-    let mut positional = false
-    let mut pattern = false
-    let mut i = 0u64
-    while let Some(a) = args.get(argv, i) {
-        i += 1
-        if positional || !string.starts_with(a, "-") || a == "-" {
-            if pattern {
-                list.push(mut paths, string.from(a))
-            } else {
-                c.pattern = string.from(a)
-                pattern = true
-            }
-            continue
-        }
-        match a {
-            "--" => {
-                positional = true
-            },
-            "--help" | "-h" => {
-                stdout.write_line(
-                    out,
-                    "Usage: hfd [-H] [-I] [-g] [-t f|d|l] [-e EXT] [-j N] [-d DEPTH] [PATTERN] [PATH...]",
-                )
-                    ?=> |_| "cannot write help"
-                return Ok(())
-            },
-            "-H" | "--hidden" => {
-                c.hidden = true
-            },
-            "-I" | "--no-ignore" => {
-                c.ignore = false
-            },
-            "-g" | "--glob" => {
-                c.wildcard = true
-            },
-            "-t" | "--type" | "-e" | "--extension" | "-j" | "--threads" | "-d" | "--max-depth" => {
-                let Some(v) = args.get(argv, i) else {
-                    return Error("\(a) needs a value")
-                }
-                i += 1
-                match a {
-                    "-t" | "--type" => list.push(
-                        mut c.kinds,
-                        match v {
-                            "f" | "file" => File,
-                            "d" | "directory" => Directory,
-                            "l" | "symlink" => Symlink,
-                            _ => return Error("unsupported type \(v)"),
-                        },
-                    ),
-                    "-e" | "--extension" => list.push(mut c.extensions, string.from(v)),
-                    "-d" | "--max-depth" => {
-                        c.max_depth = int.parse(v) ?=> |_| "invalid depth"
-                    },
-                    _ => {
-                        c.jobs = int.parse(v) ?=> |_| "invalid thread count"
-                        if c.jobs == 0 {
-                            return Error("expected positive thread count")
-                        }
-                    },
-                }
-            },
-            _ => return Error("unknown option \(a)"),
-        }
-    }
-    let implicit = list.is_empty(paths)
-    if implicit {
-        list.push(mut paths, ".")
+) -> Result[(), String] {
+    let cfg = match parse_words(collect_argv(argv)) {
+        Help(text) => {
+            stdout.write(out, text) ?=> |_| "cannot write help"
+            return Ok(())
+        },
+        Usage(msg) => return Error(msg),
+        Ready(take cfg) => take cfg,
     }
     let mut buf = string.with_capacity(65536)
     fswalk.walk(
         root,
         tasks,
         grant,
-        paths,
-        c,
-        scoped fn(e: fswalk.Entry) -> Result[(), String] waits {
-            if implicit {
+        cfg.paths,
+        cfg.walk,
+        scoped fn(e: fswalk.Entry) -> Result[(), String] {
+            if cfg.implicit {
                 string.push(mut buf, string.slice(e.label, 2, string.byte_len(e.label)))
             } else {
                 string.push(mut buf, e.label)

@@ -1,0 +1,18 @@
+@test
+fn cli_parses_flags_and_positionals() {
+    let Help(h) = parse_words(["--help"]) else {
+        fail("expected help")
+    }
+    assert(string.contains(h, "hsd"))
+    let Ready(cfg) = parse_words(["-Fp", "-n", "3", "old", "new", "a.txt", "b.txt"]) else {
+        fail("expected valid config")
+    }
+    assert(cfg.fixed && cfg.preview && cfg.limit == 3)
+    assert(cfg.find == "old" && cfg.replace == "new" && cfg.files == ["a.txt", "b.txt"])
+    let Usage(_) = parse_words(["only_find"]) else {
+        fail("expected missing REPLACE rejection")
+    }
+    let Usage(_) = parse_words(["-n", "-2", "a", "b"]) else {
+        fail("expected negative limit rejection")
+    }
+}

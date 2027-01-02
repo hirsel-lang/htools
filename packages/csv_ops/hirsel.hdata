@@ -1,7 +1,7 @@
 pkg_v1.Package(
     name: "hirsel.ai/csv_ops",
     version: "0.1.0",
-    min_hirsel: "0.6.0",
+    min_hirsel: "0.7.0",
     description: Some(
         "High-throughput CSV/TSV count, filter, select, slice, stats, and index engine over hirsel.ai/csv.",
     ),
@@ -12,11 +12,11 @@ pkg_v1.Package(
             "csv",
             Published(
                 package: "hirsel.ai/csv",
-                major: 1,
-                root: "sha256:d4cae958d00d1c97653bece619160f3495c7f3ba9b6e7fee476907c58cf80b9d",
+                major: 2,
+                root: "sha256:b6bf489cbf3e55ad32e55d9d3e01362c407d3316b20dca761a0c49e8627c8dd6",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/formats",
-                    rev: "f8cad905f12845add2bee246e7fb0a335469e028",
+                    rev: "e74c27d579825458c12815d56bd6880d7ca494ce",
                     dir: Some("packages/csv"),
                 ),
                 authority: [],

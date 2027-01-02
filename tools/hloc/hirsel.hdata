@@ -7,6 +7,19 @@ pkg_v1.Package(
     sources: [("main.hirsel", "main")],
     dependencies: [
         (
+            "cli",
+            Published(
+                package: "hirsel.ai/cli",
+                major: 2,
+                root: "sha256:af89040ba701533d6caab3eb8c65ba796d0c28b48ddb6f9f8d184a6c322a0cfd",
+                locator: Git(
+                    url: "https://github.com/hirsel-lang/cli",
+                    rev: "dd95a173514490633ace9e5cbb97de14c58ca2a6",
+                ),
+                authority: [Args, Env, Stdout, Stderr],
+            ),
+        ),
+        (
             "fswalk",
             Path(
                 package: "hirsel.ai/fswalk",
@@ -30,10 +43,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/term",
                 major: 1,
-                root: "sha256:ec08a831b0556dfb78d3008a434f418c9fe6e1a312cbb434cfbd67f83b046499",
+                root: "sha256:76540d956ea0d98b6df91835cd578f666f255973b50e2a4189787b98d4dbe437",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/term",
-                    rev: "6c4e1ccbec8422673628aa3f84d33f34191cd9b4",
+                    rev: "4d92ef41a9ef60be69740ba12c6bf4849aeb83a4",
                 ),
                 authority: [],
             ),
@@ -50,4 +63,10 @@ pkg_v1.Package(
         ]),
     )),
     build: Some(Build(root_limit: Some(1073741824))),
+    tests: Some(Tests(
+        sources: [("laws.hirsel", "main")],
+        root_limit: Some(67108864),
+        grants: [],
+        runs: [],
+    )),
 )

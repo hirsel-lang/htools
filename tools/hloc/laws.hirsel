@@ -1,0 +1,39 @@
+@test
+fn cli_and_json_output_escape_and_validate() {
+    let Help(h) = parse_words(["--help"]) else {
+        fail("expected help")
+    }
+    assert(string.contains(h, "hloc"))
+    let Ready(
+        cfg,
+    ) = parse_words([
+        "-H",
+        "--json",
+        "--sort",
+        "lines",
+        "--language",
+        "hx=Hirsel",
+        "-j",
+        "2",
+        "src",
+    ]) else {
+        fail("expected valid config")
+    }
+    assert(cfg.walk.hidden && cfg.json && cfg.sort_lines && cfg.walk.jobs == 2)
+    assert(cfg.paths == ["src"])
+    let Usage(_) = parse_words(["--language", "bad"]) else {
+        fail("expected invalid --language rejection")
+    }
+    let Usage(_) = parse_words(["-j", "0"]) else {
+        fail("expected zero jobs rejection")
+    }
+    let counts = loc.Counts(files: 2, code: 40, comments: 5, blanks: 3)
+    let encoded = format_output([("Lang\"A", counts)], counts, true)
+    region r {
+        let doc = result.unwrap(std.json.parse(r, encoded))
+        let Some(total) = std.json.pointer(doc, "/Total/lines") else {
+            fail("missing /Total/lines")
+        }
+        assert(std.json.as_u64(total) == Some(48))
+    }
+}

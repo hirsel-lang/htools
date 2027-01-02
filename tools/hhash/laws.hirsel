@@ -1,0 +1,18 @@
+@test
+fn cli_parses_algorithms_check_and_paths() {
+    let Help(h) = parse_words(["--help"]) else {
+        fail("expected help")
+    }
+    assert(string.contains(h, "hhash"))
+    let Ready(cfg) = parse_words(["--blake3", "-c", "SHA.txt"]) else {
+        fail("expected valid config")
+    }
+    assert(cfg.algorithm == Blake3 && cfg.checking && cfg.paths == ["SHA.txt"])
+    let Ready(def) = parse_words([]) else {
+        fail("expected default config")
+    }
+    assert(def.algorithm == Sha256 && !def.checking && def.paths == ["-"])
+    let Usage(_) = parse_words(["--sha256", "--blake3"]) else {
+        fail("expected mutually exclusive algorithm rejection")
+    }
+}

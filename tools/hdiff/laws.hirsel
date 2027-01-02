@@ -1,0 +1,24 @@
+@test
+fn cli_parses_unified_labels_and_rejects_excess() {
+    let Help(h) = parse_words(["--help"]) else {
+        fail("expected help")
+    }
+    assert(string.contains(h, "hdiff"))
+    let Ready(
+        cfg,
+    ) = parse_words(["--unified=5", "-L", "left", "--label=right", "a.txt", "b.txt"]) else {
+        fail("expected valid config")
+    }
+    assert(cfg.context == 5 && cfg.old_label == "left" && cfg.new_label == "right")
+    assert(cfg.old_path == "a.txt" && cfg.new_path == "b.txt")
+    let Ready(def) = parse_words(["-u", "x", "y"]) else {
+        fail("expected default labels")
+    }
+    assert(def.context == 3 && def.old_label == "x" && def.new_label == "y")
+    let Usage(_) = parse_words(["-L", "a", "-L", "b", "-L", "c", "x", "y"]) else {
+        fail("expected >2 labels rejection")
+    }
+    let Usage(_) = parse_words(["only_one"]) else {
+        fail("expected missing NEW arg rejection")
+    }
+}

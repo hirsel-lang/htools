@@ -1,13 +1,111 @@
-fn render(mut text: String, name: String, c: loc.Counts, json: bool) {
-    if json {
-        if string.byte_len(text) > 1 {
-            string.push(mut text, ",")
-        }
-        string.push(
-            mut text, "\(std.json.quote(name)):{\"files\":\(c.files),\"lines\":\(loc.lines(c)),\"code\":\(c.code),\"comments\":\(c.comments),\"blanks\":\(c.blanks)}",
-        )
-        return
+type Config {
+    paths: List[String],
+    walk: fswalk.Filter,
+    json: bool,
+    sort_lines: bool,
+    overrides: Map[String, String],
+}
+
+type ParseResult = Help(String) | Ready(Config) | Usage(String)
+
+fn build_spec() -> (cli.Spec, cli.Switch, cli.Switch, cli.Choice, cli.Many, cli.Int, cli.Rest) {
+    let mut s = cli.spec("hloc", "Count lines of code, comments, and blanks by language.")
+    let top = cli.root(s)
+    let hidden = cli.switch(mut s, top, "hidden", Some('H'), "Include hidden files and directories")
+    let json = cli.switch(mut s, top, "json", None, "Emit results as JSON")
+    let sort = cli.choice(
+        mut s,
+        top,
+        "sort",
+        None,
+        "KEY",
+        ["lines", "name"],
+        "Sort languages by total lines or name",
+    )
+    let language = cli.many(
+        mut s,
+        top,
+        "language",
+        None,
+        "MAPPING",
+        "Override language mapping for an extension",
+    )
+    let jobs = cli.integer(mut s, top, "jobs", Some('j'), "N", "Number of worker tasks")
+    let paths = cli.rest(mut s, top, "PATH", "Files or directories to scan", false)
+    (take s, hidden, json, sort, language, jobs, paths)
+}
+
+fn parse_words(words: List[String]) -> ParseResult {
+    let (s, hidden_f, json_f, sort_f, lang_f, jobs_f, paths_f) = build_spec()
+    let top = cli.root(s)
+    match cli.parse_words(s, words, None, 8) {
+        Help(at) => Help(cli.help(s, at, 80)),
+        Version => Help(cli.help(s, top, 80)),
+        Failed(f) => Usage(cli.report(s, f)),
+        Run(m) => {
+            let mut walk = fswalk.defaults()
+            walk.kinds = [File]
+            walk.hidden = cli.is_on(m, hidden_f)
+            let json = cli.is_on(m, json_f)
+            let sort_lines = match cli.choice_of(m, sort_f) {
+                Some(v) => v == "lines",
+                None => false,
+            }
+            if let Some(j) = cli.int_of(m, jobs_f) {
+                if j <= 0 {
+                    return Usage("expected positive thread count")
+                }
+                walk.jobs = int.narrow(j)
+            }
+            let mut overrides: Map[String, String] = map.new()
+            for v in cli.many_of(m, lang_f) {
+                let Some((ext, name)) = string.split_once(v, "=") else {
+                    return Usage("expected EXT=NAME")
+                }
+                if ext == "" || name == "" || name == "Total" || string.contains(name, "\n") {
+                    return Usage("invalid language mapping")
+                }
+                map.insert(mut overrides, string.from(ext), string.from(name))
+            }
+            let mut paths: List[String] = []
+            for p in cli.rest_of(m, paths_f) {
+                list.push(mut paths, string.from(p))
+            }
+            if list.is_empty(paths) {
+                list.push(mut paths, ".")
+            }
+            Ready(Config(
+                paths: take paths,
+                walk: take walk,
+                json,
+                sort_lines,
+                overrides: take overrides,
+            ))
+        },
     }
+}
+
+fn collect_argv(argv: Args) -> List[String] {
+    let mut words: List[String] = list.with_capacity(args.len(argv))
+    for i in 0u64 .. args.len(argv) {
+        if let Some(w) = args.get(argv, i) {
+            list.push(mut words, string.from(w))
+        }
+    }
+    words
+}
+
+fn push_json_entry(mut b: std.json.Builder, name: String, c: loc.Counts) {
+    std.json.builder_field_object(mut b, name)
+    std.json.builder_field_u64(mut b, "files", c.files)
+    std.json.builder_field_u64(mut b, "lines", loc.lines(c))
+    std.json.builder_field_u64(mut b, "code", c.code)
+    std.json.builder_field_u64(mut b, "comments", c.comments)
+    std.json.builder_field_u64(mut b, "blanks", c.blanks)
+    std.json.end_object(mut b)
+}
+
+fn render_table_row(mut text: String, name: String, c: loc.Counts) {
     string.push(mut text, " ")
     string.push(mut text, term.wrap.pad_visible_right(name, 14))
     for value in [c.files, loc.lines(c), c.code, c.comments, c.blanks] {
@@ -18,6 +116,38 @@ fn render(mut text: String, name: String, c: loc.Counts, json: bool) {
     string.push(mut text, "\n")
 }
 
+fn format_output(rows: List[(String, loc.Counts)], total: loc.Counts, json: bool) -> String {
+    if json {
+        let mut b = std.json.builder()
+        std.json.begin_object(mut b)
+        for (name, counts) in rows {
+            push_json_entry(mut b, name, counts)
+        }
+        push_json_entry(mut b, "Total", total)
+        std.json.end_object(mut b)
+        let mut out = std.json.finish_builder(take b)
+        string.push(mut out, "\n")
+        return out
+    }
+    let mut text = string.new()
+    let mut bar = string.new()
+    string.push_repeat(mut bar, "━", 81)
+    string.push(mut bar, "\n")
+    string.push(mut text, bar)
+    string.push(
+        mut text,
+        " Language              Files        Lines         Code     Comments       Blanks\n",
+    )
+    string.push(mut text, bar)
+    for (name, counts) in rows {
+        render_table_row(mut text, name, counts)
+    }
+    string.push(mut text, bar)
+    render_table_row(mut text, "Total", total)
+    string.push(mut text, bar)
+    text
+}
+
 pub fn main(
     argv: Args,
     out: Stdout,
@@ -25,92 +155,29 @@ pub fn main(
     root: Dir,
     tasks: Tasks,
     grant: Cores,
-) -> Result[(), String] waits {
-    let mut paths: List[String] = []
-    let mut c = fswalk.defaults()
-    c.kinds = [File]
-    let mut json = false
-    let mut positional = false
-    let mut sort_lines = false
-    let mut overrides: Map[String, String] = map.new()
-    let mut i = 0u64
-    while let Some(a) = args.get(argv, i) {
-        i += 1
-        if positional || !string.starts_with(a, "-") {
-            list.push(mut paths, string.from(a))
-            continue
-        }
-        match a {
-            "--" => {
-                positional = true
-            },
-            "--help" | "-h" => {
-                stdout.write_line(
-                    out,
-                    "Usage: hloc [-H] [-j N] [--json] [--sort lines|name] [--language EXT=NAME] [PATH...]",
-                )
-                    ?=> |_| "cannot write help"
-                return Ok(())
-            },
-            "-H" | "--hidden" => {
-                c.hidden = true
-            },
-            "--json" => {
-                json = true
-            },
-            "--language" => {
-                let Some(v) = args.get(argv, i) else {
-                    return Error("expected EXT=NAME")
-                }
-                let Some((ext, name)) = string.split_once(v, "=") else {
-                    return Error("expected EXT=NAME")
-                }
-                if ext == "" || name == "" || name == "Total" || string.contains(name, "\n") {
-                    return Error("invalid language mapping")
-                }
-                map.insert(mut overrides, string.from(ext), string.from(name))
-                i += 1
-            },
-            "--sort" => {
-                let Some(v) = args.get(argv, i) else {
-                    return Error("--sort needs a key")
-                }
-                if v != "lines" && v != "name" {
-                    return Error("expected lines or name")
-                }
-                sort_lines = v == "lines"
-                i += 1
-            },
-            "-j" => {
-                let Some(v) = args.get(argv, i) else {
-                    return Error("-j needs a value")
-                }
-                c.jobs = int.parse(v) ?=> |_| "invalid thread count"
-                if c.jobs == 0 {
-                    return Error("expected positive thread count")
-                }
-                i += 1
-            },
-            _ => return Error("unknown option \(a)"),
-        }
-    }
-    if list.is_empty(paths) {
-        list.push(mut paths, ".")
+) -> Result[(), String] {
+    let cfg = match parse_words(collect_argv(argv)) {
+        Help(text) => {
+            stdout.write(out, text) ?=> |_| "cannot write help"
+            return Ok(())
+        },
+        Usage(msg) => return Error(msg),
+        Ready(take cfg) => take cfg,
     }
     let mut total = loc.empty()
     let mut rows: List[(String, loc.Counts)] = []
-    if c.jobs == 1 {
+    if cfg.walk.jobs == 1 {
         let mut totals: Map[String, loc.Counts] = map.new()
         let mut buf: Bytes = list.with_capacity(16384)
         fswalk.walk(
             root,
             tasks,
             grant,
-            paths,
-            c,
-            scoped fn(e: fswalk.Entry) -> Result[(), String] waits {
+            cfg.paths,
+            cfg.walk,
+            scoped fn(e: fswalk.Entry) -> Result[(), String] {
                 if e.kind == File {
-                    if let Some(take lang) = loc.language_with(e.path, overrides) {
+                    if let Some(take lang) = loc.language_with(e.path, cfg.overrides) {
                         let counts = loc.count_file_into(root, lang, e.path, mut buf)?
                         map.update_or_insert(
                             mut totals,
@@ -135,11 +202,11 @@ pub fn main(
             root,
             tasks,
             grant,
-            paths,
-            c,
+            cfg.paths,
+            cfg.walk,
             scoped fn(e: fswalk.Entry) -> Result[(), String] {
                 if e.kind == File {
-                    if let Some(take lang) = loc.language_with(e.path, overrides) {
+                    if let Some(take lang) = loc.language_with(e.path, cfg.overrides) {
                         map.update_or_insert(
                             mut groups,
                             take lang,
@@ -154,47 +221,22 @@ pub fn main(
             },
         )?
         for (name, files) in groups {
-            let counts = loc.count_files(root, tasks, grant, name, files, c.jobs)?
+            let counts = loc.count_files(root, tasks, grant, name, files, cfg.walk.jobs)?
             list.push(mut rows, (clone(name), counts))
             loc.add(mut total, counts)
         }
     }
-    let mut text = string.new()
-    let mut bar = string.new()
-    if json {
-        string.push(mut text, "{")
-    } else {
-        string.push_repeat(mut bar, "━", 81)
-        string.push(mut bar, "\n")
-        string.push(mut text, bar)
-        string.push(
-            mut text,
-            " Language              Files        Lines         Code     Comments       Blanks\n",
-        )
-        string.push(mut text, bar)
-    }
     list.sort(
         mut rows,
         scoped fn(a: (String, loc.Counts), b: (String, loc.Counts)) -> Order {
-            if sort_lines && loc.lines(a.1) != loc.lines(b.1) {
+            if cfg.sort_lines && loc.lines(a.1) != loc.lines(b.1) {
                 order.compare(loc.lines(b.1), loc.lines(a.1))
             } else {
                 order.compare(a.0, b.0)
             }
         },
     )
-    for (name, counts) in rows {
-        render(mut text, name, counts, json)
-    }
-    if !json {
-        string.push(mut text, bar)
-    }
-    render(mut text, "Total", total, json)
-    if json {
-        string.push(mut text, "}\n")
-    } else {
-        string.push(mut text, bar)
-    }
+    let text = format_output(rows, total, cfg.json)
     stdout.write(out, text) ?=> |_| "cannot write results"
     Ok(())
 }

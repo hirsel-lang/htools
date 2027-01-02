@@ -5,18 +5,97 @@ type Plan {
     rep: sd.Replacement,
     limit: u64,
     blocks: bool,
-    bytes: bool
+    bytes: bool,
 }
 
-fn argument(argv: Args, mut i: u64) -> Result[String, String] {
-    let Some(s) = args.get(argv, i) else {
-        return Error("missing argument")
+type Config {
+    fixed: bool,
+    preview: bool,
+    limit: u64,
+    find: String,
+    replace: String,
+    files: List[String],
+}
+
+type ParseResult = Help(String) | Ready(Config) | Usage(String)
+
+fn build_spec() -> (cli.Spec, cli.Switch, cli.Switch, cli.Int, cli.Arg, cli.Arg, cli.Rest) {
+    let mut s = cli.spec("hsd", "Streaming find-and-replace for stdin and files.")
+    let top = cli.root(s)
+    let fixed = cli.switch(
+        mut s,
+        top,
+        "fixed-strings",
+        Some('F'),
+        "Treat FIND and REPLACE as literal strings",
+    )
+    let preview = cli.switch(
+        mut s,
+        top,
+        "preview",
+        Some('p'),
+        "Print highlighted file replacements without modifying files",
+    )
+    let limit = cli.integer(
+        mut s,
+        top,
+        "max-replacements",
+        Some('n'),
+        "LIMIT",
+        "Maximum number of replacements per stream (0 = unlimited)",
+    )
+    let find = cli.arg(mut s, top, "FIND", "Pattern or literal text to search for", true)
+    let replace = cli.arg(mut s, top, "REPLACE", "Replacement text", true)
+    let files = cli.rest(mut s, top, "FILE", "Files to edit in place (default stdin)", false)
+    (take s, fixed, preview, limit, find, replace, files)
+}
+
+fn parse_words(words: List[String]) -> ParseResult {
+    let (s, fixed_f, preview_f, limit_f, find_f, replace_f, files_f) = build_spec()
+    let top = cli.root(s)
+    match cli.parse_words(s, words, None, 8) {
+        Help(at) => Help(cli.help(s, at, 80)),
+        Version => Help(cli.help(s, top, 80)),
+        Failed(f) => Usage(cli.report(s, f)),
+        Run(m) => {
+            let limit = match cli.int_of(m, limit_f) {
+                Some(n) => {
+                    if n < 0 {
+                        return Usage("invalid replacement limit")
+                    }
+                    int.narrow(n)
+                },
+                None => 0u64,
+            }
+            let find = string.from(option.unwrap(cli.arg_of(m, find_f)))
+            let replace = string.from(option.unwrap(cli.arg_of(m, replace_f)))
+            let mut files: List[String] = []
+            for f in cli.rest_of(m, files_f) {
+                list.push(mut files, string.from(f))
+            }
+            Ready(Config(
+                fixed: cli.is_on(m, fixed_f),
+                preview: cli.is_on(m, preview_f),
+                limit,
+                find: take find,
+                replace: take replace,
+                files: take files,
+            ))
+        },
     }
-    i += 1
-    Ok(string.from(s))
 }
 
-fn write(mut sink: Sink, data: Bytes) -> Result[(), String] waits {
+fn collect_argv(argv: Args) -> List[String] {
+    let mut words: List[String] = list.with_capacity(args.len(argv))
+    for i in 0u64 .. args.len(argv) {
+        if let Some(w) = args.get(argv, i) {
+            list.push(mut words, string.from(w))
+        }
+    }
+    words
+}
+
+fn write(mut sink: Sink, data: Bytes) -> Result[(), String] {
     match sink {
         Terminal(out) => {
             stdout.write_bytes(out, data) ?=> |_| "cannot write stdout"
@@ -31,10 +110,11 @@ fn write(mut sink: Sink, data: Bytes) -> Result[(), String] waits {
 fn literal(
     take src: std.io.Input,
     mut sink: Sink,
-    items: List[String],
+    find: String,
+    replace: String,
     limit: u64,
-) -> Result[u64, String] waits {
-    let mut st = sd.stream(items[0], items[1], limit)?
+) -> Result[u64, String] {
+    let mut st = sd.stream(find, replace, limit)?
     let mut source = take src
     let mut data: Bytes = list.with_capacity(65536)
     let mut output: Bytes = list.with_capacity(65536)
@@ -79,10 +159,11 @@ fn transform(
     take source: std.io.Input,
     mut sink: Sink,
     mut p: Plan,
-    items: List[String],
-) -> Result[u64, String] waits {
+    find: String,
+    replace: String,
+) -> Result[u64, String] {
     if p.bytes {
-        return literal(take source, mut sink, items, p.limit)
+        return literal(take source, mut sink, find, replace, p.limit)
     }
     let mut src = std.io.buffered_input(take source, 65536)
     let mut data: Bytes = list.with_capacity(65536)
@@ -129,13 +210,7 @@ fn transform(
     }
 }
 
-fn commit(
-    dir: Dir,
-    tmp: String,
-    name: String,
-    take sink: Sink,
-    mode: u16,
-) -> Result[(), String] waits {
+fn commit(dir: Dir, tmp: String, name: String, take sink: Sink, mode: u16) -> Result[(), String] {
     let Temp(take handle) = take sink else {
         return Error("expected a file")
     }
@@ -152,8 +227,9 @@ fn edit(
     random: Random,
     path: String,
     mut p: Plan,
-    items: List[String],
-) -> Result[(), String] waits {
+    find: String,
+    replace: String,
+) -> Result[(), String] {
     let dir = match std.path.parent(path) {
         Some(parent) => std.dir.narrow(root, parent) ?=> |_| "cannot open parent directory",
         None => root,
@@ -170,7 +246,7 @@ fn edit(
     let component = std.dir.component(clone(string.as_bytes(tmp))) ?=> |_| "invalid temporary name"
     let handle = std.file.create_mode(dir, component, 0o600) ?=> |_| "cannot create temporary file"
     let mut sink: Sink = Temp(take handle)
-    match transform(File(take file), mut sink, mut p, items) {
+    match transform(File(take file), mut sink, mut p, find, replace) {
         Error(take e) => {
             std.file.remove(dir, tmp) ?=> |_| "\(e), also failed to remove \(tmp)"
             Error(take e)
@@ -190,85 +266,50 @@ fn edit(
     }
 }
 
-fn run(
-    argv: Args,
-    input: Stdin,
-    out: Stdout,
-    root: Dir,
-    random: Random,
-) -> Result[(), String] waits {
-    let mut fixed = false
-    let mut preview = false
-    let mut limit = 0u64
-    let mut i = 0u64
-    let mut items: List[String] = list.new()
-    let mut flags = true
-    while i < args.len(argv) {
-        let arg = argument(argv, mut i)?
-        if flags && arg == "--" {
-            flags = false
-        } else if flags && (arg == "-F" || arg == "--fixed-strings") {
-            fixed = true
-        } else if flags && (arg == "-p" || arg == "--preview") {
-            preview = true
-        } else if flags && (arg == "-Fp" || arg == "-pF") {
-            fixed = true
-            preview = true
-        } else if flags && (arg == "-n" || arg == "--max-replacements") {
-            let num = argument(argv, mut i)?
-            limit = int.parse_uint(num, 10) ?=> |_| "invalid replacement limit"
-        } else if flags
-            && (string.starts_with(arg, "--max-replacements=") || string.starts_with(arg, "-n")) {
-            let start = if string.starts_with(arg, "-n") {
-                2u64
-            } else {
-                19u64
-            }
-            limit = int.parse_uint(string.slice(arg, start, string.byte_len(arg)), 10)
-                ?=> |_| "invalid replacement limit"
-        } else {
-            list.push(mut items, take arg)
-        }
+fn run(argv: Args, input: Stdin, out: Stdout, root: Dir, random: Random) -> Result[(), String] {
+    let cfg = match parse_words(collect_argv(argv)) {
+        Help(text) => {
+            stdout.write(out, text) ?=> |_| "write failed"
+            return Ok(())
+        },
+        Usage(msg) => return Error(msg),
+        Ready(take cfg) => take cfg,
     }
-    if list.len(items) < 2 {
-        return Error("usage: hsd [-Fp] [-n LIMIT] FIND REPLACE [FILE...]")
-    }
-    let mode: sd.Syntax = if fixed {
+    let mode: sd.Syntax = if cfg.fixed {
         Fixed
     } else {
         Perl
     }
-    let mut m = sd.compile(items[0], mode, false)?
-    let blocks = linesafe(items[0]) && !sd.matches(mut m, "")
+    let mut m = sd.compile(cfg.find, mode, false)?
+    let blocks = linesafe(cfg.find) && !sd.matches(mut m, "")
     let mut p = Plan(
         matcher: take m,
-        rep: sd.replacement(items[1], mode),
-        limit,
+        rep: sd.replacement(cfg.replace, mode),
+        limit: cfg.limit,
         blocks,
-        bytes: fixed && !string.is_empty(items[0]),
+        bytes: cfg.fixed && !string.is_empty(cfg.find),
     )
-    if list.len(items) == 2 {
+    if list.is_empty(cfg.files) {
         let mut sink: Sink = Terminal(out)
-        let _ = transform(Stdin(input), mut sink, mut p, items)?
+        let _ = transform(Stdin(input), mut sink, mut p, cfg.find, cfg.replace)?
         return Ok(())
     }
-    let colored = sd.replacement("\u{1b}[34m\(items[1])\u{1b}[0m", mode)
-    for j in 2u64 .. list.len(items) {
-        let label = items[j]
+    let colored = sd.replacement("\u{1b}[34m\(cfg.replace)\u{1b}[0m", mode)
+    for label in cfg.files {
         let mut path = string.new()
         std.host_path.normalize(mut path, label)
-        if preview {
+        if cfg.preview {
             let mut s = string.new()
             std.file.read_string(root, mut s, path) ?=> |_| "cannot read \(label)"
             let mut dst = string.new()
-            if sd.rewrite(mut p.matcher, colored, s, 0, limit, mut dst) != 0 {
-                if list.len(items) > 3 {
+            if sd.rewrite(mut p.matcher, colored, s, 0, cfg.limit, mut dst) != 0 {
+                if list.len(cfg.files) > 1 {
                     stdout.write_line(out, "----- FILE \(label) -----") ?=> |_| "write failed"
                 }
                 stdout.write_line(out, dst) ?=> |_| "write failed"
             }
         } else {
-            edit(root, random, path, mut p, items)?
+            edit(root, random, path, mut p, cfg.find, cfg.replace)?
         }
     }
     Ok(())
@@ -281,7 +322,7 @@ pub fn main(
     err: Stderr,
     root: Dir,
     random: Random,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     if let Error(e) = run(argv, input, out, root, random) {
         let _ = stderr.write_line(err, "hsd: \(e)")
         return Error(Exit(status: 2))

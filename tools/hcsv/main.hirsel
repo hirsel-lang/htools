@@ -1,12 +1,278 @@
-fn usage() -> String {
-    "hcsv [-d DELIMITER] [--no-headers] COMMAND [FILE|-]\n  count | headers | index | select COL,... | filter COL OP VALUE\n  slice [--start N] [--len M] | stats [COL] | fmt [--to-tsv|--to-json]\nColumns use names or 1-based positions. Slice starts at zero. Filters accept = == != < <= > >= contains."
+type ParsedCmd =
+    Count(Option[String])
+    | Headers(Option[String])
+    | Index(Option[String])
+    | Select(String, Option[String])
+    | Filter(String, String, String, Option[String])
+    | Slice(u64, u64, Option[String])
+    | Stats(Option[String], Option[String])
+    | Fmt(bool, bool, Option[String])
+
+type Config {
+    delimiter: u8,
+    headers: bool,
+    cmd: ParsedCmd,
+}
+
+type ParseResult = Help(String) | Ready(Config) | Usage(String)
+
+type CsvSpec {
+    spec: cli.Spec,
+    delim: cli.Value,
+    no_headers: cli.Switch,
+    c_count: cli.Cmd,
+    count_file: cli.Arg,
+    c_headers: cli.Cmd,
+    headers_file: cli.Arg,
+    c_index: cli.Cmd,
+    index_file: cli.Arg,
+    c_select: cli.Cmd,
+    select_cols: cli.Arg,
+    select_file: cli.Arg,
+    c_filter: cli.Cmd,
+    filter_col: cli.Arg,
+    filter_op: cli.Arg,
+    filter_val: cli.Arg,
+    filter_file: cli.Arg,
+    c_slice: cli.Cmd,
+    slice_start: cli.Int,
+    slice_len: cli.Int,
+    slice_file: cli.Arg,
+    c_stats: cli.Cmd,
+    stats_first: cli.Arg,
+    stats_second: cli.Arg,
+    c_fmt: cli.Cmd,
+    fmt_tsv: cli.Switch,
+    fmt_json: cli.Switch,
+    fmt_file: cli.Arg,
+    c_convert: cli.Cmd,
+    convert_tsv: cli.Switch,
+    convert_json: cli.Switch,
+    convert_file: cli.Arg,
+}
+
+fn build_spec() -> CsvSpec {
+    let mut s = cli.spec("hcsv", "Count, query, slice, summarize, and convert CSV/TSV streams.")
+    let top = cli.root(s)
+    let delim = cli.value(
+        mut s,
+        top,
+        "delimiter",
+        Some('d'),
+        "CHAR",
+        "Field delimiter (single ASCII byte or \\t)",
+    )
+    cli.global(mut s)
+    let no_headers = cli.switch(mut s, top, "no-headers", None, "Treat the first row as data")
+    cli.global(mut s)
+
+    let c_count = cli.sub(mut s, top, "count", "Count data records")
+    let count_file = cli.arg(mut s, c_count, "FILE", "Input file (default stdin)", false)
+
+    let c_headers = cli.sub(mut s, top, "headers", "List column names and 1-based positions")
+    let headers_file = cli.arg(mut s, c_headers, "FILE", "Input file (default stdin)", false)
+
+    let c_index = cli.sub(mut s, top, "index", "Emit byte offsets for each record")
+    let index_file = cli.arg(mut s, c_index, "FILE", "Input file (default stdin)", false)
+
+    let c_select = cli.sub(mut s, top, "select", "Project selected columns")
+    let select_cols = cli.arg(
+        mut s,
+        c_select,
+        "COLS",
+        "Comma-separated column names or indices",
+        true,
+    )
+    let select_file = cli.arg(mut s, c_select, "FILE", "Input file (default stdin)", false)
+
+    let c_filter = cli.sub(mut s, top, "filter", "Filter rows by column comparison")
+    let filter_col = cli.arg(mut s, c_filter, "COL", "Column name or 1-based index", true)
+    let filter_op = cli.arg(
+        mut s,
+        c_filter,
+        "OP",
+        "Comparison operator (=, ==, !=, <, <=, >, >=, contains)",
+        true,
+    )
+    let filter_val = cli.arg(mut s, c_filter, "VALUE", "Comparison target value", true)
+    let filter_file = cli.arg(mut s, c_filter, "FILE", "Input file (default stdin)", false)
+
+    let c_slice = cli.sub(mut s, top, "slice", "Extract a contiguous range of rows")
+    let slice_start = cli.integer(
+        mut s,
+        c_slice,
+        "start",
+        None,
+        "N",
+        "Zero-based starting row index",
+    )
+    let slice_len = cli.integer(mut s, c_slice, "len", None, "M", "Maximum number of rows to emit")
+    let slice_file = cli.arg(mut s, c_slice, "FILE", "Input file (default stdin)", false)
+
+    let c_stats = cli.sub(mut s, top, "stats", "Compute summary statistics over columns")
+    let stats_first = cli.arg(mut s, c_stats, "COL_OR_FILE", "Optional column or input file", false)
+    let stats_second = cli.arg(mut s, c_stats, "FILE", "Input file (default stdin)", false)
+
+    let c_fmt = cli.sub(mut s, top, "fmt", "Reformat CSV or convert to TSV/JSON")
+    let fmt_tsv = cli.switch(mut s, c_fmt, "to-tsv", None, "Convert output to tab-separated values")
+    let fmt_json = cli.switch(mut s, c_fmt, "to-json", None, "Convert output to JSON records")
+    let fmt_file = cli.arg(mut s, c_fmt, "FILE", "Input file (default stdin)", false)
+
+    let c_convert = cli.sub(mut s, top, "convert", "Alias for fmt")
+    let convert_tsv = cli.switch(
+        mut s,
+        c_convert,
+        "to-tsv",
+        None,
+        "Convert output to tab-separated values",
+    )
+    let convert_json = cli.switch(
+        mut s,
+        c_convert,
+        "to-json",
+        None,
+        "Convert output to JSON records",
+    )
+    let convert_file = cli.arg(mut s, c_convert, "FILE", "Input file (default stdin)", false)
+
+    CsvSpec(
+        spec: take s,
+        delim,
+        no_headers,
+        c_count,
+        count_file,
+        c_headers,
+        headers_file,
+        c_index,
+        index_file,
+        c_select,
+        select_cols,
+        select_file,
+        c_filter,
+        filter_col,
+        filter_op,
+        filter_val,
+        filter_file,
+        c_slice,
+        slice_start,
+        slice_len,
+        slice_file,
+        c_stats,
+        stats_first,
+        stats_second,
+        c_fmt,
+        fmt_tsv,
+        fmt_json,
+        fmt_file,
+        c_convert,
+        convert_tsv,
+        convert_json,
+        convert_file,
+    )
+}
+
+fn opt_arg(m: cli.Matches, h: cli.Arg) -> Option[String] {
+    match cli.arg_of(m, h) {
+        Some(v) => Some(string.from(v)),
+        None => None,
+    }
+}
+
+fn parse_words(words: List[String]) -> ParseResult {
+    let cs = build_spec()
+    let top = cli.root(cs.spec)
+    match cli.parse_words(cs.spec, words, None, 8) {
+        Help(at) => Help(cli.help(cs.spec, at, 80)),
+        Version => Help(cli.help(cs.spec, top, 80)),
+        Failed(f) => Usage(cli.report(cs.spec, f)),
+        Run(m) => {
+            let delimiter = match cli.value_of(m, cs.delim) {
+                Some(v) => if v == "\\t" {
+                    9u8
+                } else if string.byte_len(v) == 1 {
+                    string.as_bytes(v)[0]
+                } else {
+                    return Usage("expected a single ASCII delimiter")
+                },
+                None => b',',
+            }
+            let headers = !cli.is_on(m, cs.no_headers)
+            let Some(chosen) = cli.command_of(m, top) else {
+                return Usage(cli.help(cs.spec, top, 80))
+            }
+            let cmd: ParsedCmd = if chosen == cs.c_count {
+                Count(opt_arg(m, cs.count_file))
+            } else if chosen == cs.c_headers {
+                Headers(opt_arg(m, cs.headers_file))
+            } else if chosen == cs.c_index {
+                Index(opt_arg(m, cs.index_file))
+            } else if chosen == cs.c_select {
+                let cols = string.from(option.unwrap(cli.arg_of(m, cs.select_cols)))
+                Select(take cols, opt_arg(m, cs.select_file))
+            } else if chosen == cs.c_filter {
+                let col = string.from(option.unwrap(cli.arg_of(m, cs.filter_col)))
+                let op = string.from(option.unwrap(cli.arg_of(m, cs.filter_op)))
+                let val = string.from(option.unwrap(cli.arg_of(m, cs.filter_val)))
+                Filter(take col, take op, take val, opt_arg(m, cs.filter_file))
+            } else if chosen == cs.c_slice {
+                let start = match cli.int_of(m, cs.slice_start) {
+                    Some(n) => {
+                        if n < 0 {
+                            return Usage("invalid start")
+                        }
+                        int.narrow(n)
+                    },
+                    None => 0u64,
+                }
+                let len = match cli.int_of(m, cs.slice_len) {
+                    Some(n) => {
+                        if n < 0 {
+                            return Usage("invalid length")
+                        }
+                        int.narrow(n)
+                    },
+                    None => int.U64_MAX,
+                }
+                Slice(start, len, opt_arg(m, cs.slice_file))
+            } else if chosen == cs.c_stats {
+                Stats(opt_arg(m, cs.stats_first), opt_arg(m, cs.stats_second))
+            } else if chosen == cs.c_fmt {
+                let tsv = cli.is_on(m, cs.fmt_tsv)
+                let json = cli.is_on(m, cs.fmt_json)
+                if tsv && json {
+                    return Usage("choose either --to-tsv or --to-json")
+                }
+                Fmt(tsv, json, opt_arg(m, cs.fmt_file))
+            } else if chosen == cs.c_convert {
+                let tsv = cli.is_on(m, cs.convert_tsv)
+                let json = cli.is_on(m, cs.convert_json)
+                if tsv && json {
+                    return Usage("choose either --to-tsv or --to-json")
+                }
+                Fmt(tsv, json, opt_arg(m, cs.convert_file))
+            } else {
+                return Usage(cli.help(cs.spec, top, 80))
+            }
+            Ready(Config(delimiter, headers, cmd: take cmd))
+        },
+    }
+}
+
+fn collect_argv(argv: Args) -> List[String] {
+    let mut words: List[String] = list.with_capacity(args.len(argv))
+    for i in 0u64 .. args.len(argv) {
+        if let Some(w) = args.get(argv, i) {
+            list.push(mut words, string.from(w))
+        }
+    }
+    words
 }
 
 fn process(
     take opts: csv_ops.Options,
     take source: std.io.Input,
     out: Stdout,
-) -> Result[(), String] waits {
+) -> Result[(), String] {
     let mut r = csv_ops.stream(take opts)?
     let mut src = take source
     let mut buf: Bytes = list.with_capacity(65536)
@@ -29,117 +295,59 @@ fn process(
     Ok(())
 }
 
-fn run(argv: Args, input: Stdin, out: Stdout, root: Dir) -> Result[(), String] waits {
-    let mut delimiter = b','
-    let mut headers = true
-    let mut start = 0u64
-    let mut len = 0xffffffffffffffffu64
-    let mut tsv = false
-    let mut json = false
-    let mut words: List[String] = []
-    let mut i = 0u64
-    while i < args.len(argv) {
-        let arg = option.unwrap(args.get(argv, i))
-        i += 1
-        if arg == "--help" || arg == "-h" {
-            stdout.write_line(out, usage()) ?=> |_| "cannot write output"
+fn run(argv: Args, input: Stdin, out: Stdout, root: Dir) -> Result[(), String] {
+    let cfg = match parse_words(collect_argv(argv)) {
+        Help(text) => {
+            stdout.write(out, text) ?=> |_| "cannot write output"
             return Ok(())
-        } else if arg == "--no-headers" {
-            headers = false
-        } else if arg == "--to-tsv" {
-            tsv = true
-        } else if arg == "--to-json" {
-            json = true
-        } else if arg == "-d" || arg == "--delimiter" || arg == "--start" || arg == "--len" {
-            let Some(v) = args.get(argv, i) else {
-                return Error("missing value for \(arg)")
-            }
-            i += 1
-            if arg == "--start" {
-                start = int.parse(v) ?=> |_| "invalid start"
-            } else if arg == "--len" {
-                len = int.parse(v) ?=> |_| "invalid length"
-            } else if v == "\\t" {
-                delimiter = 9
-            } else if string.byte_len(v) == 1 {
-                delimiter = string.as_bytes(v)[0]
-            } else {
-                return Error("expected a single ASCII delimiter")
-            }
-        } else if std.string.starts_with(arg, "--") {
-            return Error("unknown option \(arg)")
+        },
+        Usage(msg) => return Error(msg),
+        Ready(take cfg) => take cfg,
+    }
+    let Config(delimiter, headers, cmd: take parsed_cmd) = take cfg
+    let (operation, file_opt): (csv_ops.Operation, Option[String]) = match take parsed_cmd {
+        Count(take f) => (Count, take f),
+        Headers(take f) => (Headers, take f),
+        Index(take f) => (Index, take f),
+        Select(take cols, take f) => (Select(take cols), take f),
+        Filter(
+            take col,
+            take op,
+            take val,
+            take f,
+        ) => (Filter(take col, take op, take val), take f),
+        Slice(start, len, take f) => (Slice(start, len), take f),
+        Stats(Some(take first), Some(take second)) => (Stats(take first), Some(take second)),
+        Stats(Some(take first), None) => if first != "-" && result.is_err(host.stat(root, first)) {
+            (Stats(take first), None)
         } else {
-            list.push(mut words, string.from(arg))
-        }
-    }
-    let n = list.len(words)
-    if n == 0 {
-        return Error(usage())
-    }
-    let cmd = words[0]
-    let mut used = 1u64
-    if (tsv || json) && (cmd != "fmt" && cmd != "convert" || tsv && json) {
-        return Error(usage())
-    }
-    let operation: csv_ops.Operation = match cmd {
-        "count" => Count,
-        "headers" => Headers,
-        "index" => Index,
-        "select" => {
-            if n < 2 {
-                return Error(usage())
-            }
-            used = 2
-            Select(clone(words[1]))
+            (Stats(""), Some(take first))
         },
-        "filter" => {
-            if n < 4 {
-                return Error(usage())
-            }
-            used = 4
-            Filter(clone(words[1]), clone(words[2]), clone(words[3]))
-        },
-        "slice" => Slice(start, len),
-        "stats" => {
-            if n == 3 || (n == 2 && words[1] != "-" && result.is_err(host.stat(root, words[1]))) {
-                used = 2
-                Stats(clone(words[1]))
-            } else {
-                Stats("")
-            }
-        },
-        _ => {
-            if cmd != "fmt" && cmd != "convert" {
-                return Error(usage())
-            }
-            if json {
+        Stats(None, take second) => (Stats(""), take second),
+        Fmt(tsv, json, take f) => {
+            let op: csv_ops.Operation = if json {
                 Json
             } else if tsv {
                 Format(9)
             } else {
                 Format(44)
             }
+            (take op, take f)
         },
     }
-    if n > used + 1 {
-        return Error(usage())
-    }
     let opts = csv_ops.Options(delimiter, headers, operation: take operation)
-    if n == used || words[used] == "-" {
-        process(take opts, Stdin(input), out)
-    } else {
-        let file = std.file.open(root, words[used], Read) ?=> |_| "cannot open \(words[used])"
-        process(take opts, File(take file), out)
+    match file_opt {
+        None => process(take opts, Stdin(input), out),
+        Some(path) => if path == "-" {
+            process(take opts, Stdin(input), out)
+        } else {
+            let file = std.file.open(root, path, Read) ?=> |_| "cannot open \(path)"
+            process(take opts, File(take file), out)
+        },
     }
 }
 
-pub fn main(
-    argv: Args,
-    input: Stdin,
-    out: Stdout,
-    err: Stderr,
-    root: Dir,
-) -> Result[(), Exit] waits {
+pub fn main(argv: Args, input: Stdin, out: Stdout, err: Stderr, root: Dir) -> Result[(), Exit] {
     if let Error(msg) = run(argv, input, out, root) {
         let _ = stderr.write_line(err, "hcsv: \(msg)")
         return Error(Exit(status: 2))

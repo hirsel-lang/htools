@@ -1,4 +1,93 @@
-fn stream(root: Dir, input: Stdin, out: Stdout, paths: List[String]) -> Result[(), Exit] waits {
+type Config {
+    mode: String,
+    number: bool,
+    language: String,
+    paths: List[String],
+}
+
+type ParseResult = Help(String) | Ready(Config) | Usage(String)
+
+fn build_spec() -> (cli.Spec, cli.Choice, cli.Value, cli.Value, cli.Switch, cli.Switch, cli.Rest) {
+    let mut s = cli.spec("hbat", "Display files with syntax highlighting and line numbers.")
+    let top = cli.root(s)
+    let color = cli.choice(
+        mut s,
+        top,
+        "color",
+        None,
+        "WHEN",
+        ["always", "auto", "never"],
+        "When to use ANSI color (default always)",
+    )
+    let paging = cli.value(
+        mut s,
+        top,
+        "paging",
+        None,
+        "WHEN",
+        "Paging compatibility option (ignored)",
+    )
+    let language = cli.value(
+        mut s,
+        top,
+        "language",
+        Some('l'),
+        "LANG",
+        "Syntax language name (default text)",
+    )
+    let plain = cli.switch(mut s, top, "plain", Some('p'), "Disable syntax color output")
+    let number = cli.switch(mut s, top, "number", Some('n'), "Show 1-based line numbers")
+    let paths = cli.rest(mut s, top, "FILE", "Input files (default stdin)", false)
+    (take s, color, paging, language, plain, number, paths)
+}
+
+fn parse_words(words: List[String]) -> ParseResult {
+    let (s, color_f, _paging_f, lang_f, plain_f, number_f, paths_f) = build_spec()
+    let top = cli.root(s)
+    match cli.parse_words(s, words, None, 8) {
+        Help(at) => Help(cli.help(s, at, 80)),
+        Version => Help(cli.help(s, top, 80)),
+        Failed(f) => Usage(cli.report(s, f)),
+        Run(m) => {
+            let mode = if cli.is_on(m, plain_f) {
+                string.from("never")
+            } else if let Some(v) = cli.choice_of(m, color_f) {
+                string.from(v)
+            } else {
+                string.from("always")
+            }
+            let language = match cli.value_of(m, lang_f) {
+                Some(v) => string.from(v),
+                None => string.from("text"),
+            }
+            let mut paths: List[String] = []
+            for p in cli.rest_of(m, paths_f) {
+                list.push(mut paths, string.from(p))
+            }
+            if list.is_empty(paths) {
+                list.push(mut paths, "-")
+            }
+            Ready(Config(
+                mode: take mode,
+                number: cli.is_on(m, number_f),
+                language: take language,
+                paths: take paths,
+            ))
+        },
+    }
+}
+
+fn collect_argv(argv: Args) -> List[String] {
+    let mut words: List[String] = list.with_capacity(args.len(argv))
+    for i in 0u64 .. args.len(argv) {
+        if let Some(w) = args.get(argv, i) {
+            list.push(mut words, string.from(w))
+        }
+    }
+    words
+}
+
+fn stream(root: Dir, input: Stdin, out: Stdout, paths: List[String]) -> Result[(), Exit] {
     let mut scratch: Bytes = list.with_capacity(65536)
     let mut dst = std.io.OutStdout(out)
     for path in paths {
@@ -13,57 +102,29 @@ fn stream(root: Dir, input: Stdin, out: Stdout, paths: List[String]) -> Result[(
     Ok(())
 }
 
-pub fn main(argv: Args, input: Stdin, out: Stdout, root: Dir) -> Result[(), Exit] waits {
-    let mut mode = "always"
-    let mut number = false
-    let mut language = "text"
-    let mut paths: List[String] = []
-    let mut options = true
-    let mut i = 0u64
-    while i < args.len(argv) {
-        let arg = option.unwrap(args.get(argv, i))
-        i += 1
-        if !options || arg == "-" || !string.starts_with(arg, "-") {
-            list.push(mut paths, string.from(arg))
-        } else if arg == "--" {
-            options = false
-        } else if arg == "--color" || arg == "--paging" || arg == "-l" || arg == "--language" {
-            let Some(v) = args.get(argv, i) else {
-                return Error(Exit(status: 2))
-            }
-            i += 1
-            if arg == "--color" {
-                mode = string.from(v)
-            } else if arg != "--paging" {
-                language = string.from(v)
-            }
-        } else if arg == "--plain" || arg == "-p" || arg == "--color=never" {
-            mode = "never"
-        } else if arg == "--color=always" {
-            mode = "always"
-        } else if arg == "--color=auto" {
-            mode = "auto"
-        } else if arg == "-n" || arg == "--number" {
-            number = true
-        }
+pub fn main(argv: Args, input: Stdin, out: Stdout, root: Dir) -> Result[(), Exit] {
+    let cfg = match parse_words(collect_argv(argv)) {
+        Help(text) => {
+            stdout.write(out, text) ?=> |_| Exit(status: 2)
+            return Ok(())
+        },
+        Usage(_) => return Error(Exit(status: 2)),
+        Ready(take cfg) => take cfg,
     }
-    if list.is_empty(paths) {
-        list.push(mut paths, "-")
-    }
-    let color = highlight.use_color(mode, stdout.is_terminal(out))
-    if !color && !number {
-        return stream(root, input, out, paths)
+    let color = highlight.use_color(cfg.mode, stdout.is_terminal(out))
+    if !color && !cfg.number {
+        return stream(root, input, out, cfg.paths)
     }
     let mut data: Bytes = []
-    for path in paths {
+    for path in cfg.paths {
         if path == "-" {
             std.io.read_all(input, mut data) ?=> |_| Exit(status: 2)
         } else {
             std.file.read(root, mut data, path) ?=> |_| Exit(status: 2)
         }
     }
-    let rendered = highlight.render(string.lossy_utf8(data), language, color)
-    if number {
+    let rendered = highlight.render(string.lossy_utf8(data), cfg.language, color)
+    if cfg.number {
         let mut line = 1u64
         let mut at = 0u64
         while let Some((part, next)) = string.next_line(rendered, at) {

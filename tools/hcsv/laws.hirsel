@@ -1,0 +1,39 @@
+@test
+fn cli_parses_subcommands_and_global_flags() {
+    let Help(h) = parse_words(["--help"]) else {
+        fail("expected help")
+    }
+    assert(string.contains(h, "hcsv"))
+    let Ready(
+        cfg,
+    ) = parse_words([
+        "-d",
+        "\\t",
+        "--no-headers",
+        "slice",
+        "--start",
+        "2",
+        "--len",
+        "5",
+        "data.tsv",
+    ]) else {
+        fail("expected valid slice config")
+    }
+    assert(cfg.delimiter == 9 && !cfg.headers)
+    let Slice(start, len, Some(file)) = cfg.cmd else {
+        fail("expected Slice command")
+    }
+    assert(start == 2 && len == 5 && file == "data.tsv")
+    let Ready(fmt_cfg) = parse_words(["fmt", "--to-json"]) else {
+        fail("expected fmt --to-json")
+    }
+    let Fmt(false, true, None) = fmt_cfg.cmd else {
+        fail("expected Fmt JSON")
+    }
+    let Usage(_) = parse_words(["fmt", "--to-tsv", "--to-json"]) else {
+        fail("expected mutually exclusive rejection")
+    }
+    let Usage(_) = parse_words(["-d", "ab", "count"]) else {
+        fail("expected multi-byte delimiter rejection")
+    }
+}

@@ -1,0 +1,23 @@
+@test
+fn cli_parses_clustered_flags_and_formats_report() {
+    let Help(h) = parse_words(["--help"]) else {
+        fail("expected help")
+    }
+    assert(string.contains(h, "hwc"))
+    let Ready(cfg) = parse_words(["-lwmL", "a.txt", "b.txt"]) else {
+        fail("expected valid config")
+    }
+    assert(cfg.fields == (wc.LINES | wc.WORDS | wc.CHARS | wc.LONGEST))
+    assert(!cfg.implicit && cfg.paths == ["a.txt", "b.txt"])
+    let Ready(def) = parse_words([]) else {
+        fail("expected default config")
+    }
+    assert(def.fields == (wc.LINES | wc.WORDS | wc.OCTETS) && def.implicit && def.paths == ["-"])
+    let line = report(
+        wc.Counts(lines: 2, words: 5, chars: 12, bytes: 12, max_line: 7),
+        "f",
+        wc.LINES | wc.WORDS,
+        3,
+    )
+    assert(line == "  2   5 f\n")
+}

@@ -43,3 +43,43 @@ fn unified_context_boundaries_and_missing_newlines_roundtrip() {
         }
     }
 }
+
+@test
+fn normal_diff_emits_posix_hunk_headers() {
+    assert(normal("same\n", "same\n") == "")
+    assert(normal("a\nb\n", "a\nx\nb\n") == "1a2\n> x\n")
+    assert(normal("a\nb\n", "b\n") == "1d0\n< a\n")
+    assert(normal("a\nb\nc\n", "a\nB\nC\n") == "2,3c2,3\n< b\n< c\n---\n> B\n> C\n")
+}
+
+@test
+fn context_diff_emits_starred_hunks_and_markers() {
+    assert(context("same\n", "same\n", "old", "new", 3) == "")
+    let old = "a\nb\nc\nd\ne\n"
+    let new = "a\nB\nc\nd\ne\nf\n"
+    let out = context(old, new, "old", "new", 1)
+    assert(string.starts_with(out, "*** old\n--- new\n***************\n"))
+    assert(string.contains(out, "*** 1,3 ****\n  a\n! b\n  c\n--- 1,3 ----\n  a\n! B\n  c\n"))
+    assert(string.contains(out, "***************\n*** 5 ****\n--- 5,6 ----\n  e\n+ f\n"))
+    assert(!string.contains(out, "@@ "))
+}
+
+@test
+fn side_by_side_aligns_keeps_changes_deletes_and_inserts() {
+    let old = "one\ntwo\nthree\nfour\n"
+    let new = "one\nTWO\nfour\nfive\n"
+    let out = side_by_side(old, new, 8)
+    let expected = "one        one\ntwo      | TWO\nthree    <\nfour       four\n         > five\n"
+    assert(out == expected)
+}
+
+@test
+fn apply_rejects_malformed_and_mismatched_patches() {
+    assert(apply("abc\n", "") == Ok("abc\n"))
+    assert(result.is_err(apply("abc\n", "+added\n")))
+    assert(result.is_err(apply("abc\n", "@@ -bad +1 @@\n-abc\n+xyz\n")))
+    assert(result.is_err(apply("abc\n", "@@ -1,1 +1,1 @@\n?garbage\n")))
+    assert(result.is_err(apply("abc\n", "@@ -1,1 +1,1 @@\n-wrong\n+xyz\n")))
+    assert(result.is_err(apply("abc\n", "@@ -5,1 +5,1 @@\n-abc\n+xyz\n")))
+    assert(result.is_err(apply("a\nb\nc\n", "@@ -2,1 +2,1 @@\n-b\n+B\n@@ -1,1 +1,1 @@\n-a\n+A\n")))
+}

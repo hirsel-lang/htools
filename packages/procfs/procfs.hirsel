@@ -111,7 +111,7 @@ pub fn parse_cmdline(data: Bytes) -> String {
     take text
 }
 
-fn read(root: Dir, path: String) -> Option[String] waits {
+fn read(root: Dir, path: String) -> Option[String] {
     let mut data: Bytes = []
     let Ok(()) = std.file.read_bounded(root, mut data, path, 65536) else {
         return None
@@ -119,7 +119,7 @@ fn read(root: Dir, path: String) -> Option[String] waits {
     Some(string.lossy_utf8(data))
 }
 
-fn uptime(root: Dir) -> u64 waits {
+fn uptime(root: Dir) -> u64 {
     if let Some(text) = read(root, "uptime") {
         if let Some((whole, part)) = string.split_once(text, ".") {
             if let Some(n) = number(whole) {
@@ -140,7 +140,7 @@ fn uptime(root: Dir) -> u64 waits {
     0
 }
 
-pub fn process(root: Dir, pid: u64, now: u64) -> Option[Process] waits {
+pub fn process(root: Dir, pid: u64, now: u64) -> Option[Process] {
     let mut p = parse_stat(read(root, "\(pid)/stat")?)?
     if p.pid != pid {
         return None
@@ -164,7 +164,7 @@ pub fn process(root: Dir, pid: u64, now: u64) -> Option[Process] waits {
     Some(take p)
 }
 
-pub fn snapshot(root: Dir) -> Result[List[Process], String] waits {
+pub fn snapshot(root: Dir) -> Result[List[Process], String] {
     let mut entries: List[std.dir.Entry] = []
     std.dir.list(root, mut entries, None) ?=> |_| "cannot list procfs"
     let now = uptime(root)

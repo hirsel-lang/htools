@@ -1,0 +1,20 @@
+@test
+fn cli_parses_modes_and_rejects_conflicts() {
+    let Help(h) = parse_words(["--help"]) else {
+        fail("expected help")
+    }
+    assert(string.contains(h, "htoml"))
+    let Ready(cfg) = parse_words(["--set", "pkg.name=\"demo\"", "Cargo.toml"]) else {
+        fail("expected valid --set config")
+    }
+    let Set(k, v) = cfg.mode else {
+        fail("expected Set mode")
+    }
+    assert(k == "pkg.name" && v == "\"demo\"" && cfg.path == "Cargo.toml")
+    let Usage(_) = parse_words(["--check", "--json"]) else {
+        fail("expected conflicting mode rejection")
+    }
+    let Usage(_) = parse_words(["--set", "no_equals"]) else {
+        fail("expected malformed --set rejection")
+    }
+}

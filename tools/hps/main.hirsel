@@ -1,127 +1,193 @@
+type Config {
+    json: bool,
+    tree: bool,
+    pairs: bool,
+    by: procfs.Sort,
+    needle: String,
+}
+
+type ParseResult = Help(String) | Ready(Config) | Usage(String)
+
+fn build_spec() -> (
+    cli.Spec,
+    cli.Switch,
+    cli.Switch,
+    cli.Switch,
+    cli.Switch,
+    cli.Choice,
+    cli.Value,
+    cli.Value,
+) {
+    let mut s = cli.spec("hps", "Inspect running processes via /proc.")
+    let top = cli.root(s)
+    let once = cli.switch(mut s, top, "once", None, "Print a single snapshot and exit")
+    let all = cli.switch(mut s, top, "all", Some('e'), "Select all processes")
+    let tree = cli.switch(mut s, top, "tree", None, "Display process hierarchy as a tree")
+    let json = cli.switch(mut s, top, "json", None, "Emit process list as JSON")
+    let sort = cli.choice(
+        mut s,
+        top,
+        "sort",
+        None,
+        "KEY",
+        ["pid", "mem", "cpu", "name"],
+        "Sort rows by pid, mem, cpu, or name",
+    )
+    let filter = cli.value(
+        mut s,
+        top,
+        "filter",
+        None,
+        "TEXT",
+        "Keep only matching process names or commands",
+    )
+    let format = cli.value(
+        mut s,
+        top,
+        "format",
+        Some('o'),
+        "SPEC",
+        "Output format specification (pid=,ppid=)",
+    )
+    (take s, once, all, tree, json, sort, filter, format)
+}
+
+fn parse_words(words: List[String]) -> ParseResult {
+    let (s, _once_f, _all_f, tree_f, json_f, sort_f, filter_f, format_f) = build_spec()
+    let top = cli.root(s)
+    match cli.parse_words(s, words, None, 8) {
+        Help(at) => Help(cli.help(s, at, 80)),
+        Version => Help(cli.help(s, top, 80)),
+        Failed(f) => Usage(cli.report(s, f)),
+        Run(m) => {
+            let json = cli.is_on(m, json_f)
+            let tree = cli.is_on(m, tree_f)
+            let mut pairs = false
+            if let Some(v) = cli.value_of(m, format_f) {
+                if v != "pid=,ppid=" {
+                    return Usage("expected pid=,ppid=")
+                }
+                pairs = true
+            }
+            if pairs && json {
+                return Usage("choose -o or --json")
+            }
+            let by: procfs.Sort = match cli.choice_of(m, sort_f) {
+                Some(v) => match v {
+                    "pid" => Pid,
+                    "mem" => Mem,
+                    "cpu" => Cpu,
+                    "name" => Name,
+                    _ => return Usage("unknown sort key \(v)"),
+                },
+                None => Pid,
+            }
+            let needle = match cli.value_of(m, filter_f) {
+                Some(v) => string.from(v),
+                None => string.new(),
+            }
+            Ready(Config(json, tree, pairs, by, needle: take needle))
+        },
+    }
+}
+
+fn collect_argv(argv: Args) -> List[String] {
+    let mut words: List[String] = list.with_capacity(args.len(argv))
+    for i in 0u64 .. args.len(argv) {
+        if let Some(w) = args.get(argv, i) {
+            list.push(mut words, string.from(w))
+        }
+    }
+    words
+}
+
 fn column(mut text: String, value: String, width: u64) {
-    string.push_repeat(mut text, " ", width - order.min(width, string.byte_len(value)))
-    string.push(mut text, value)
+    string.push(mut text, term.wrap.pad_visible_left(value, width))
     string.push(mut text, " ")
 }
 
-fn row(mut text: String, p: procfs.Process, depth: u64, json: bool, pairs: bool) {
+fn push_json_row(mut b: std.json.Builder, p: procfs.Process, depth: u64) {
+    let cpu = "\(p.cpu_tenths/10).\(p.cpu_tenths%10)"
+    std.json.begin_object(mut b)
+    std.json.builder_field_u64(mut b, "pid", p.pid)
+    std.json.builder_field_u64(mut b, "ppid", p.ppid)
+    std.json.builder_field_str(mut b, "name", p.name)
+    std.json.builder_field_str(mut b, "state", p.state)
+    let _ = std.json.builder_field_raw(mut b, "cpu", cpu)
+    std.json.builder_field_u64(mut b, "rss_kib", p.rss_kib)
+    std.json.builder_field_u64(mut b, "virtual_kib", p.virtual_kib)
+    std.json.builder_field_opt_u64(mut b, "uid", p.uid)
+    std.json.builder_field_u64(mut b, "threads", p.threads)
+    std.json.builder_field_u64(mut b, "depth", depth)
+    std.json.builder_field_str(mut b, "command", p.command)
+    std.json.end_object(mut b)
+}
+
+fn push_text_row(mut text: String, p: procfs.Process, depth: u64, pairs: bool) {
     if pairs {
         column(mut text, "\(p.pid)", 7)
-        string.push_repeat(mut text, " ", 7 - order.min(7u64, string.byte_len("\(p.ppid)")))
-        string.push(mut text, "\(p.ppid)\n")
+        string.push(mut text, term.wrap.pad_visible_left("\(p.ppid)", 7))
+        string.push(mut text, "\n")
         return
     }
     let cpu = "\(p.cpu_tenths/10).\(p.cpu_tenths%10)"
-    if json {
-        if string.byte_len(text) > 1 {
-            string.push(mut text, ",")
-        }
-        let uid = if let Some(id) = p.uid {
-            "\(id)"
-        } else {
-            "null"
-        }
-        string.push(
-            mut text, "{\"pid\":\(p.pid),\"ppid\":\(p.ppid),\"name\":\(std.json.quote(p.name)),\"state\":\(std.json.quote(p.state)),\"cpu\":\(cpu),\"rss_kib\":\(p.rss_kib),\"virtual_kib\":\(p.virtual_kib),\"uid\":\(uid),\"threads\":\(p.threads),\"depth\":\(depth),\"command\":\(std.json.quote(p.command))}",
-        )
-        return
-    }
     column(mut text, "\(p.pid)", 7)
     column(mut text, "\(p.ppid)", 7)
     column(mut text, p.state, 1)
     column(mut text, cpu, 7)
     column(mut text, "\(p.rss_kib)", 11)
     string.push_repeat(mut text, "  ", depth)
-    let mut at = 0u64
-    while let Some((c, next)) = string.next_scalar(p.name, at) {
-        let n = char.to_u32(c)
-        string.push_char(
-            mut text,
-            if n < 32 || (n >= 127 && n <= 159) {
-                '?'
-            } else {
-                c
-            },
-        )
-        at = next
-    }
+    string.push(mut text, term.sanitize(p.name))
     string.push(mut text, "\n")
 }
 
-pub fn main(argv: Args, out: Stdout, err: Stderr, root: Dir) -> Result[(), String] waits {
-    let mut json = false
-    let mut tree = false
-    let mut pairs = false
-    let mut by: procfs.Sort = Pid
-    let mut needle = string.new()
-    let mut i = 0u64
-    while let Some(a) = args.get(argv, i) {
-        i += 1
-        match a {
-            "--once" | "-e" => (),
-            "--tree" => {
-                tree = true
-            },
-            "--json" => {
-                json = true
-            },
-            "--help" | "-h" => {
-                stdout.write_line(
-                    out,
-                    "Usage: hps [--once] [--json] [--tree] [--sort pid|mem|cpu|name] [--filter TEXT] [-e -o pid=,ppid=]",
-                )
-                    ?=> |_| "cannot write help"
-                return Ok(())
-            },
-            "--sort" | "--filter" | "-o" => {
-                let Some(v) = args.get(argv, i) else {
-                    return Error("\(a) needs a value")
-                }
-                i += 1
-                if a == "--filter" {
-                    needle = string.from(v)
-                } else if a == "-o" {
-                    if v != "pid=,ppid=" {
-                        return Error("expected pid=,ppid=")
-                    }
-                    pairs = true
-                } else {
-                    by = match v {
-                        "pid" => Pid,
-                        "mem" => Mem,
-                        "cpu" => Cpu,
-                        "name" => Name,
-                        _ => return Error("unknown sort key \(v)"),
-                    }
-                }
-            },
-            _ => return Error("unknown option \(a)"),
+fn render_rows(rows: List[procfs.Process], tree: bool, json: bool, pairs: bool) -> String {
+    if json {
+        let mut b = std.json.builder()
+        std.json.begin_array(mut b)
+        if tree {
+            for node in procfs.tree(rows) {
+                push_json_row(mut b, rows[node.index], node.depth)
+            }
+        } else {
+            for p in rows {
+                push_json_row(mut b, p, 0)
+            }
         }
+        std.json.end_array(mut b)
+        let mut out = std.json.finish_builder(take b)
+        string.push(mut out, "\n")
+        return out
     }
-    if pairs && json {
-        return Error("choose -o or --json")
-    }
-    let mut rows = procfs.filter(procfs.snapshot(root)?, needle)
-    procfs.sort(mut rows, by)
-    let mut text = if json {
-        "["
-    } else if pairs {
-        ""
+    let mut text = if pairs {
+        string.new()
     } else {
-        "    PID    PPID S    CPU%     RSS KiB NAME\n"
+        string.from("    PID    PPID S    CPU%     RSS KiB NAME\n")
     }
     if tree {
         for node in procfs.tree(rows) {
-            row(mut text, rows[node.index], node.depth, json, pairs)
+            push_text_row(mut text, rows[node.index], node.depth, pairs)
         }
     } else {
         for p in rows {
-            row(mut text, p, 0, json, pairs)
+            push_text_row(mut text, p, 0, pairs)
         }
     }
-    if json {
-        string.push(mut text, "]\n")
+    text
+}
+
+pub fn main(argv: Args, out: Stdout, err: Stderr, root: Dir) -> Result[(), String] {
+    let cfg = match parse_words(collect_argv(argv)) {
+        Help(text) => {
+            stdout.write(out, text) ?=> |_| "cannot write help"
+            return Ok(())
+        },
+        Usage(msg) => return Error(msg),
+        Ready(take cfg) => take cfg,
     }
+    let mut rows = procfs.filter(procfs.snapshot(root)?, cfg.needle)
+    procfs.sort(mut rows, cfg.by)
+    let text = render_rows(rows, cfg.tree, cfg.json, cfg.pairs)
     stdout.write(out, text) ?=> |_| "cannot write results"
     Ok(())
 }

@@ -1,0 +1,18 @@
+@test
+fn cli_parses_clustered_human_and_summary_flags() {
+    let Help(h) = parse_words(["--help"]) else {
+        fail("expected help")
+    }
+    assert(string.contains(h, "hdu"))
+    let Ready(cfg) = parse_words(["-sh", "-j", "4", "src", "tests"]) else {
+        fail("expected valid -sh config")
+    }
+    assert(cfg.summary && cfg.unit == 0 && cfg.jobs == 4 && cfg.paths == ["src", "tests"])
+    let Ready(def) = parse_words(["-b"]) else {
+        fail("expected -b config")
+    }
+    assert(def.apparent && def.unit == 1 && def.paths == ["."])
+    let Usage(_) = parse_words(["-j", "0"]) else {
+        fail("expected zero jobs rejection")
+    }
+}

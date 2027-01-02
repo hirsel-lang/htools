@@ -1,0 +1,31 @@
+@test
+fn cli_parses_keys_separator_parallel_and_output() {
+    let Help(h) = parse_words(["--help"]) else {
+        fail("expected help")
+    }
+    assert(string.contains(h, "hsort"))
+    let Ready(
+        cfg,
+    ) = parse_words([
+        "-nru",
+        "-k",
+        "2,3",
+        "-t",
+        ",",
+        "--parallel=4",
+        "-o",
+        "out.txt",
+        "a.csv",
+    ]) else {
+        fail("expected valid config")
+    }
+    assert(cfg.options.numeric && cfg.options.reverse && cfg.options.unique)
+    assert(cfg.options.first == 2 && cfg.options.last == 3 && cfg.options.separator == Some(b','))
+    assert(cfg.parallel == 4 && cfg.output == Some("out.txt") && cfg.paths == ["a.csv"])
+    let Usage(_) = parse_words(["-k", "0"]) else {
+        fail("expected 0-based key rejection")
+    }
+    let Usage(_) = parse_words(["--parallel=0"]) else {
+        fail("expected zero parallel rejection")
+    }
+}
